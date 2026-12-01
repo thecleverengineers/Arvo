@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { Router } from 'express'
+import { queueJoiningBonus } from '../rewards.js'
 import rateLimit from 'express-rate-limit'
 import nodemailer from 'nodemailer'
 import { z } from 'zod'
@@ -118,6 +119,7 @@ router.post('/register', authLimiter, asyncRoute(async (req, res) => {
       referredBy: referrer?.referralCode || '',
     })
     await Wallet.create({ userId: user._id, currency: 'INR' })
+    await queueJoiningBonus(user._id)
     res.cookie('arvo_session', signSession(user), cookieOptions())
     res.status(201).json({ ok: true, user: safeUser(user, { includeAvatar: true }) })
   } catch (error) {
