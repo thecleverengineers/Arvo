@@ -117,6 +117,21 @@ router.patch('/plans/:id', asyncRoute(async (req, res) => {
   res.json({ plan: { ...plan.toObject(), price: plan.pricePaise ? asRupees(plan.pricePaise) : null, dailyProfit: asRupees(plan.dailyProfitPaise || 0), profitReturn: asRupees(plan.profitReturnPaise || 0) } })
 }))
 
+router.delete('/plans/:id', asyncRoute(async (req, res) => {
+  const plan = await InvestmentPlan.findById(req.params.id).select('_id name')
+  if (!plan) return res.status(404).json({ error: 'Plan not found.' })
+  const [hasApplications, hasPositions] = await Promise.all([
+    PlanApplication.exists({ planId: plan._id }),
+    PlanPosition.exists({ planId: plan._id }),
+  ])
+  if (hasApplications || hasPositions) {
+    return res.status(409).json({ error: 'This plan has investment history and cannot be permanently deleted. Hide it instead to preserve member records.' })
+  }
+  await InvestmentPlan.deleteOne({ _id: plan._id })
+  await AuditLog.create({ actorId: req.user._id, action: 'plan.deleted', targetType: 'investmentPlan', targetId: plan._id, details: { name: plan.name } })
+  res.json({ ok: true })
+}))
+
 router.get('/deposits', asyncRoute(async (req, res) => {
   const status = ['pending', 'accepted', 'rejected'].includes(req.query.status) ? req.query.status : undefined
   const deposits = await Deposit.find(status ? { status } : {}).populate('userId', 'mobile name').sort({ createdAt: -1 }).limit(100).lean()
