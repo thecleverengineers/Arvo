@@ -35,14 +35,14 @@ function parsePlan(body, { requirePrice = false } = {}) {
   const { price, dailyProfit, ...planData } = parsed.data
   let pricePaise
   const dailyProfitPaise = Number(dailyProfit) === 0 ? 0 : toPaise(dailyProfit)
-  if (dailyProfitPaise === null || dailyProfitPaise < 0) return { error: 'Enter a valid non-negative daily profit in USDT.' }
+  if (dailyProfitPaise === null || dailyProfitPaise < 0) return { error: 'Enter a valid non-negative daily profit in INR.' }
   const profitReturnPaise = dailyProfitPaise * planData.durationDays
   if (!Number.isSafeInteger(profitReturnPaise) || profitReturnPaise > 1_000_000_000_000) return { error: 'Calculated total profit is too large.' }
   if (price !== undefined && price !== null) {
     pricePaise = toPaise(price)
-    if (!pricePaise) return { error: 'Enter a valid fixed investment amount in USDT.' }
+    if (!pricePaise) return { error: 'Enter a valid fixed investment amount in INR.' }
   } else if (requirePrice) {
-    return { error: 'Enter a valid fixed investment amount in USDT.' }
+    return { error: 'Enter a valid fixed investment amount in INR.' }
   }
   if (planData.termsUrl && !/^https:\/\//i.test(planData.termsUrl)) return { error: 'Plan document links must use HTTPS.' }
   if (planData.imageUrl && !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(planData.imageUrl)) return { error: 'Upload a valid JPEG plan image.' }
@@ -400,7 +400,7 @@ router.patch('/theme', asyncRoute(async (req, res) => {
   const previous = await PlatformSettings.findOne({ key: 'main' }).lean()
   const paidThemes = new Set(['obsidian', 'sapphire', 'burgundy'])
   if (paidThemes.has(parsed.data.activeTheme) && (previous?.activeTheme || 'emerald') !== parsed.data.activeTheme) {
-    return res.status(402).json({ error: 'This theme requires USDT 30 developer activation. Contact @cleverengineers on Telegram.' })
+    return res.status(402).json({ error: 'This theme requires ₹30 developer activation. Contact @cleverengineers on Telegram.' })
   }
   const settings = await PlatformSettings.findOneAndUpdate(
     { key: 'main' },
