@@ -32,7 +32,16 @@ const planInput = z.object({
 function parsePlan(body, { requirePrice = false } = {}) {
   const parsed = planInput.safeParse(body)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
-  const { price, dailyProfit, ...planData } = parsed.data
+  const { price, dailyProfit, ...rawPlanData } = parsed.data
+  const inrLabel = (value) => value.replace(/\\bUSDT\\b/gi, 'INR')
+  const planData = {
+    ...rawPlanData,
+    name: inrLabel(rawPlanData.name),
+    category: inrLabel(rawPlanData.category),
+    summary: inrLabel(rawPlanData.summary),
+    details: inrLabel(rawPlanData.details),
+    riskLabel: inrLabel(rawPlanData.riskLabel),
+  }
   let pricePaise
   const dailyProfitPaise = Number(dailyProfit) === 0 ? 0 : toPaise(dailyProfit)
   if (dailyProfitPaise === null || dailyProfitPaise < 0) return { error: 'Enter a valid non-negative daily profit in INR.' }
