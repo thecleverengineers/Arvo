@@ -159,7 +159,7 @@ const rewardClaimSchema = new Schema({
   sourceUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   sourceApplicationId: { type: Schema.Types.ObjectId, ref: 'PlanApplication', default: null },
   sourceDepositId: { type: Schema.Types.ObjectId, ref: 'Deposit', default: null },
-  kind: { type: String, enum: ['referral_purchase', 'referral_deposit', 'joining_bonus', 'welcome_bonus', 'team_milestone', 'daily_invite'], required: true, index: true },
+  kind: { type: String, enum: ['referral_purchase', 'referral_deposit', 'referral_join', 'welcome_bonus', 'team_milestone', 'daily_invite'], required: true, index: true },
   level: { type: Number, min: 1, max: 20, default: null },
   amountPaise: { type: Number, required: true, min: 1 },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending', index: true },
@@ -177,7 +177,7 @@ const platformSettingsSchema = new Schema({
   rewards: {
     enabled: { type: Boolean, default: false },
     welcomeBonusPaise: { type: Number, min: 0, default: 0 },
-    joiningBonusPaise: { type: Number, min: 0, default: 0 },
+    referralJoinBonusPaise: { type: Number, min: 0, default: 0 },
     referralLevels: { type: [{ level: { type: Number, min: 1, max: 20 }, commissionPct: { type: Number, min: 0, max: 100, default: 0 } }], default: undefined },
     firstDepositLevel1Pct: { type: Number, min: 0, max: 100, default: 0 },
     referralLevel1Pct: { type: Number, min: 0, max: 100, default: 0 },
