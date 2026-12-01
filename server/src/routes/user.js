@@ -6,7 +6,7 @@ import { asyncRoute, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { hashMpin, safeUser, verifyMpin } from '../security.js'
 import { isDemoAuth, sendOtp, verifyOtp } from '../fast2sms.js'
-import { queueReferralRewards, queueWelcomeReward } from '../rewards.js'
+import { queueReferralRewards, queueWelcomeReward, referralCommissionLevels } from '../rewards.js'
 
 const router = Router()
 const mobileSchema = z.string().regex(/^\d{10}$/)
@@ -358,9 +358,11 @@ router.post('/plans/:id/apply', requireAuth, asyncRoute(async (req, res) => {
 }))
 
 async function teamLevelsFor(user) {
+  const settings = await PlatformSettings.findOne({ key: 'main' }).select('rewards').lean()
+  const configuredLevels = referralCommissionLevels(settings?.rewards)
   const levels = []
   let codes = [user.referralCode]
-  for (let level = 1; level <= 3; level += 1) {
+  for (let level = 1; level <= configuredLevels.length; level += 1) {
     const members = codes.length ? await User.find({ referredBy: { $in: codes }, status: 'active' }).select('_id referralCode').lean() : []
     const ids = members.map((member) => member._id)
     const [walletTotals, rechargeTotals, rewards] = ids.length ? await Promise.all([
@@ -410,7 +412,9 @@ router.get('/referrals', requireAuth, asyncRoute(async (req, res) => {
 
 router.get('/team/levels/:level/members', requireAuth, asyncRoute(async (req, res) => {
   const level = Number(req.params.level)
-  if (!Number.isInteger(level) || level < 1 || level > 3) return res.status(400).json({ error: 'Choose a team level from 1 to 3.' })
+  const configuredRewards = (await PlatformSettings.findOne({ key: 'main' }).select('rewards').lean())?.rewards
+  const maxLevel = referralCommissionLevels(configuredRewards).length
+  if (!Number.isInteger(level) || level < 1 || level > maxLevel) return res.status(400).json({ error: `Choose a team level from 1 to ${maxLevel}.` })
   const requestedPage = Number(req.query.page)
   const page = Number.isInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 10000) : 1
   const pageSize = 20
@@ -538,7 +542,9 @@ router.get('/rewards', requireAuth, asyncRoute(async (req, res) => {
     policy: {
       enabled: Boolean(policy.enabled),
       welcomeBonusPaise: Number(policy.welcomeBonusPaise || 0),
-      referralRates: [Number(policy.referralLevel1Pct || 0), Number(policy.referralLevel2Pct || 0), Number(policy.referralLevel3Pct || 0)],
+      referralRates: referralCommissionLevels(policy).map((item) => Number(item.commissionPct || 0)),
+      joiningBonusPaise: Number(policy.joiningBonusPaise || 0),
+      firstDepositLevel1Pct: Number(policy.firstDepositLevel1Pct || 0),
       teamMilestonePaise: Number(policy.teamMilestonePaise || 0),
       teamMilestoneRewardPaise: Number(policy.teamMilestoneRewardPaise || 0),
       dailyInvitePaise: Number(policy.dailyInvitePaise || 0),
