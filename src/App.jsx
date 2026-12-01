@@ -40,8 +40,31 @@ function Icon({ name, size = 20, strokeWidth = 1.7 }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{iconPaths[name] || iconPaths.spark}</svg>
 }
 
+const adminSectionNames = {
+  overview: 'Overview',
+  deposits: 'Deposits',
+  withdrawals: 'Withdrawals',
+  applications: 'Applications',
+  positions: 'Positions',
+  rewards: 'Rewards',
+  ledger: 'Ledger',
+  plans: 'Plans',
+  content: 'Content',
+  themes: 'Themes',
+  settings: 'Settings',
+  users: 'Users',
+  support: 'Support',
+}
+const adminSectionSlugs = Object.fromEntries(Object.entries(adminSectionNames).map(([slug, name]) => [name, slug]))
+
+function adminTabFromLocation() {
+  return adminSectionNames[new URLSearchParams(window.location.search).get('section')] || 'Overview'
+}
+
 function pageFromLocation() {
-  return ({ login: 'Login', register: 'Register', 'password-reset': 'PasswordReset' }[new URLSearchParams(window.location.search).get('page')] || 'Home')
+  const route = new URLSearchParams(window.location.search).get('page')
+  if (route === 'admin') return 'Admin'
+  return ({ login: 'Login', register: 'Register', 'password-reset': 'PasswordReset' }[route] || 'Home')
 }
 
 function App() {
@@ -172,10 +195,17 @@ function App() {
 
   const openPlan = (plan) => { setActivePlan(plan); setPage('Plans'); window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const navigate = (nextPage) => {
-    const routeKeys = { Login: 'login', Register: 'register', PasswordReset: 'password-reset' }
+    const routeKeys = { Login: 'login', Register: 'register', PasswordReset: 'password-reset', Admin: 'admin' }
     const params = new URLSearchParams(window.location.search)
-    if (routeKeys[nextPage]) params.set('page', routeKeys[nextPage])
-    else if (params.has('page')) { params.delete('page'); params.delete('ref') }
+    if (routeKeys[nextPage]) {
+      params.set('page', routeKeys[nextPage])
+      if (nextPage === 'Admin') params.set('section', 'overview')
+      else params.delete('section')
+    } else if (params.has('page')) {
+      params.delete('page')
+      params.delete('ref')
+      params.delete('section')
+    }
     const query = params.toString()
     const nextUrl = window.location.pathname + (query ? '?' + query : '')
     if (window.location.pathname + window.location.search !== nextUrl) window.history.pushState({}, '', nextUrl)
@@ -1257,7 +1287,7 @@ function AdminPlanTerms({ plan, busy, onSave }) {
 }
 
 function AdminPage({ notify, onRefresh, onExit }) {
-  const [tab, setTab] = useState('Overview')
+  const [tab, setTab] = useState(() => adminTabFromLocation())
   const [data, setData] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1272,7 +1302,18 @@ function AdminPage({ notify, onRefresh, onExit }) {
   const [search, setSearch] = useState('')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
-  function openTab(nextTab) { setTab(nextTab); setMobileNavOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+  function openTab(nextTab) {
+    const section = adminSectionSlugs[nextTab] || 'overview'
+    const params = new URLSearchParams(window.location.search)
+    params.set('page', 'admin')
+    params.set('section', section)
+    const query = params.toString()
+    const nextUrl = window.location.pathname + (query ? '?' + query : '')
+    if (window.location.pathname + window.location.search !== nextUrl) window.history.pushState({}, '', nextUrl)
+    setTab(nextTab)
+    setMobileNavOpen(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   async function load(nextTab = tab) {
     setBusy(true); setError('')
@@ -1299,6 +1340,13 @@ function AdminPage({ notify, onRefresh, onExit }) {
       }
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
+  useEffect(() => {
+    const syncAdminSection = () => {
+      if (new URLSearchParams(window.location.search).get('page') === 'admin') setTab(adminTabFromLocation())
+    }
+    window.addEventListener('popstate', syncAdminSection)
+    return () => window.removeEventListener('popstate', syncAdminSection)
+  }, [])
   useEffect(() => { if (!['Content', 'Support'].includes(tab)) load(tab) }, [tab])
   async function mutate(path, method, body, success) {
     setBusy(true); setError('')
