@@ -761,3 +761,96 @@ h1, h2, h3 { font-family: 'Manrope', 'DM Sans', sans-serif; }
 .referral-level-editor > .outline-button { justify-self: start; }
 .referral-level-empty { margin: 0; }
 @media (max-width: 560px) { .referral-level-row { grid-template-columns: minmax(0,1fr); } .referral-level-row > button { justify-self: start; } }
+
+
+/* MatDash-inspired admin workspace */
+.app-shell[data-view="admin"] {
+  --page: #0d1512;
+  --card: #151e1a;
+  --card-soft: #1b2822;
+  --text: #f2f5ef;
+  --muted: #a4b1a9;
+  --border: #2b3b33;
+  --accent: #d2b66f;
+  --accent-strong: #e5ca7c;
+  --deep: #164837;
+  --deep-2: #205b46;
+  --soft-green: #20392f;
+  --shadow: 0 14px 38px rgba(0, 0, 0, .22);
+  color-scheme: dark;
+}
+.app-shell[data-view="admin"] .topbar {
+  background: rgba(16, 28, 23, .96);
+  border-color: var(--border);
+  backdrop-filter: blur(14px);
+}
+.app-shell[data-view="admin"] .main-content { max-width: 1600px; }
+.app-shell[data-view="admin"] .admin-workspace { grid-template-columns: 258px minmax(0, 1fr); gap: 20px; }
+.app-shell[data-view="admin"] .admin-sidebar {
+  top: 98px;
+  background: linear-gradient(165deg, #17231e 0%, #121a16 100%);
+  border-color: #2b3c33;
+  box-shadow: 0 22px 55px rgba(0, 0, 0, .2);
+}
+.app-shell[data-view="admin"] .admin-sidebar-brand { border-color: var(--border); }
+.app-shell[data-view="admin"] .admin-sidebar-workspace { border-color: var(--border); }
+.app-shell[data-view="admin"] .admin-nav-item { min-height: 42px; border-radius: 11px; }
+.app-shell[data-view="admin"] .admin-nav-item:hover { color: #f3e2ae; background: rgba(209, 182, 111, .09); }
+.app-shell[data-view="admin"] .admin-nav-item.selected {
+  color: #f3e2ae;
+  background: linear-gradient(100deg, rgba(210, 182, 111, .17), rgba(31, 75, 58, .58));
+  box-shadow: inset 2px 0 #d2b66f;
+}
+.app-shell[data-view="admin"] .admin-header {
+  min-height: 112px;
+  border-color: var(--border);
+}
+.app-shell[data-view="admin"] .admin-header h1 { font-size: clamp(25px, 2.5vw, 34px); }
+.app-shell[data-view="admin"] .admin-live-pill,
+.app-shell[data-view="admin"] .admin-view-site {
+  background: linear-gradient(145deg, #1b2922, #141c18);
+  border-color: #304238;
+}
+.app-shell[data-view="admin"] .admin-stat {
+  position: relative;
+  min-height: 112px;
+  overflow: hidden;
+  padding: 18px 19px;
+  border-radius: 16px;
+  border-color: #2d3d34;
+  background:
+    radial-gradient(circle at 92% 12%, rgba(210, 182, 111, .13), transparent 34%),
+    linear-gradient(145deg, #1a2821, #141c18);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .14);
+}
+.app-shell[data-view="admin"] .admin-stat span { font-size: 10px; }
+.app-shell[data-view="admin"] .admin-stat strong { font-size: 26px; color: #f2d789; }
+.app-shell[data-view="admin"] .section-block,
+.app-shell[data-view="admin"] .admin-form-card,
+.app-shell[data-view="admin"] .admin-table-card {
+  border-color: #2c3c33;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #17231e, #141c18);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, .14);
+}
+.app-shell[data-view="admin"] .admin-table-card { overflow: hidden; }
+.app-shell[data-view="admin"] .admin-user-row,
+.app-shell[data-view="admin"] .admin-list-row,
+.app-shell[data-view="admin"] .admin-request-row { border-color: #293830; }
+.app-shell[data-view="admin"] .admin-sidebar-footer { border-color: var(--border); }
+.app-shell[data-view="admin"] .admin-sidebar-footer button { background: #1a2821; border-color: #304238; }
+@media (max-width: 900px) {
+  .app-shell[data-view="admin"] .admin-workspace { grid-template-columns: 220px minmax(0, 1fr); gap: 14px; }
+}
+@media (max-width: 700px) {
+  .app-shell[data-view="admin"] .admin-workspace { display: block; }
+  .app-shell[data-view="admin"] .admin-sidebar {
+    top: 82px;
+    background: linear-gradient(165deg, #17231e 0%, #101713 100%);
+    border-color: #2b3c33;
+  }
+  .app-shell[data-view="admin"] .admin-sidebar-scrim.is-visible { background: rgba(3, 9, 6, .68); backdrop-filter: blur(3px); }
+  .app-shell[data-view="admin"] .admin-header { min-height: 0; }
+  .app-shell[data-view="admin"] .admin-stat { min-height: 94px; padding: 13px; }
+  .app-shell[data-view="admin"] .admin-stat strong { font-size: 21px; }
+}
