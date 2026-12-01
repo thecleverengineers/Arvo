@@ -57,6 +57,16 @@ const adminSectionNames = {
 }
 const adminSectionSlugs = Object.fromEntries(Object.entries(adminSectionNames).map(([slug, name]) => [name, slug]))
 
+function adminPlanRouteFromLocation() {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('section') !== 'plans') return { view: 'list', planId: '' }
+  const view = params.get('planView')
+  const planId = params.get('planId') || ''
+  if (view === 'add') return { view, planId: '' }
+  if ((view === 'detail' || view === 'edit') && planId) return { view, planId }
+  return { view: 'list', planId: '' }
+}
+
 function adminTabFromLocation() {
   return adminSectionNames[new URLSearchParams(window.location.search).get('section')] || 'Overview'
 }
@@ -1288,6 +1298,7 @@ function AdminPlanTerms({ plan, busy, onSave }) {
 
 function AdminPage({ notify, onRefresh, onExit }) {
   const [tab, setTab] = useState(() => adminTabFromLocation())
+  const [planRoute, setPlanRoute] = useState(() => adminPlanRouteFromLocation())
   const [data, setData] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1307,10 +1318,34 @@ function AdminPage({ notify, onRefresh, onExit }) {
     const params = new URLSearchParams(window.location.search)
     params.set('page', 'admin')
     params.set('section', section)
+    params.delete('planView')
+    params.delete('planId')
     const query = params.toString()
     const nextUrl = window.location.pathname + (query ? '?' + query : '')
     if (window.location.pathname + window.location.search !== nextUrl) window.history.pushState({}, '', nextUrl)
     setTab(nextTab)
+    setPlanRoute({ view: 'list', planId: '' })
+    setMobileNavOpen(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function openPlanRoute(view, planId = '') {
+    const params = new URLSearchParams(window.location.search)
+    params.set('page', 'admin')
+    params.set('section', 'plans')
+    if (view === 'list') {
+      params.delete('planView')
+      params.delete('planId')
+    } else {
+      params.set('planView', view)
+      if (planId) params.set('planId', String(planId))
+      else params.delete('planId')
+    }
+    const query = params.toString()
+    const nextUrl = window.location.pathname + (query ? '?' + query : '')
+    if (window.location.pathname + window.location.search !== nextUrl) window.history.pushState({}, '', nextUrl)
+    setTab('Plans')
+    setPlanRoute({ view, planId: planId ? String(planId) : '' })
     setMobileNavOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -1342,22 +1377,90 @@ function AdminPage({ notify, onRefresh, onExit }) {
   }
   useEffect(() => {
     const syncAdminSection = () => {
-      if (new URLSearchParams(window.location.search).get('page') === 'admin') setTab(adminTabFromLocation())
+      if (new URLSearchParams(window.location.search).get('page') === 'admin') {
+        setTab(adminTabFromLocation())
+        setPlanRoute(adminPlanRouteFromLocation())
+      }
     }
     window.addEventListener('popstate', syncAdminSection)
     return () => window.removeEventListener('popstate', syncAdminSection)
   }, [])
+  const selectedPlan = (data?.plans || []).find((item) => String(item._id) === String(planRoute.planId)) || null
+  useEffect(() => {
+    if (planRoute.view === 'edit' && selectedPlan) {
+      setPlanForm({
+        name: selectedPlan.name || '',
+        slug: selectedPlan.slug || '',
+        category: selectedPlan.category || 'Daily',
+        summary: selectedPlan.summary || '',
+        details: selectedPlan.details || '',
+        price: String(selectedPlan.price ?? (selectedPlan.pricePaise ? selectedPlan.pricePaise / 100 : '')),
+        cycle: selectedPlan.cycle || 'daily',
+        durationDays: String(selectedPlan.durationDays || 180),
+        investmentRoiPct: String(selectedPlan.investmentRoiPct ?? 0),
+        dailyProfit: String(selectedPlan.dailyProfit ?? ((selectedPlan.dailyProfitPaise || 0) / 100)),
+        purchaseLimit: String(selectedPlan.purchaseLimit || 2),
+        riskLabel: selectedPlan.riskLabel || 'See plan documents',
+        termsUrl: selectedPlan.termsUrl || '',
+        isActive: Boolean(selectedPlan.isActive),
+        comingSoon: Boolean(selectedPlan.comingSoon),
+        imageUrl: selectedPlan.imageUrl || '',
+      })
+    }
+  }, [planRoute.view, planRoute.planId, selectedPlan?._id])
   useEffect(() => { if (!['Content', 'Support'].includes(tab)) load(tab) }, [tab])
   async function mutate(path, method, body, success) {
     setBusy(true); setError('')
-    try { await api(path, { method, body }); notify(success); await load(tab); await onRefresh() }
-    catch (err) { setError(err.message) } finally { setBusy(false) }
+    try {
+      await api(path, { method, body })
+      notify(success)
+      await load(tab)
+      await onRefresh()
+      return true
+    } catch (err) {
+      setError(err.message)
+      return false
+    } finally { setBusy(false) }
   }
   async function addPlan(event) {
     event.preventDefault()
     const slug = planForm.slug || planForm.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
-    await mutate('/admin/plans', 'POST', { ...planForm, slug, price: planForm.price }, 'Plan published')
+    const created = await mutate('/admin/plans', 'POST', { ...planForm, slug, price: planForm.price }, 'Plan published')
+    if (!created) return
     setPlanForm({ name: '', slug: '', category: 'Daily', summary: '', details: '', price: '', cycle: 'daily', durationDays: '180', investmentRoiPct: '0', dailyProfit: '0', purchaseLimit: '2', riskLabel: 'See plan documents', termsUrl: '', isActive: true, comingSoon: false, imageUrl: '' })
+    openPlanRoute('list')
+  }
+  async function saveEditedPlan(event) {
+    event.preventDefault()
+    const slug = planForm.slug || planForm.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
+    const saved = await mutate('/admin/plans/' + planRoute.planId, 'PATCH', { ...planForm, slug, price: planForm.price }, 'Plan updated')
+    if (saved) openPlanRoute('detail', planRoute.planId)
+  }
+  function editPlan(plan) {
+    setPlanForm({
+      name: plan.name || '',
+      slug: plan.slug || '',
+      category: plan.category || 'Daily',
+      summary: plan.summary || '',
+      details: plan.details || '',
+      price: String(plan.price ?? (plan.pricePaise ? plan.pricePaise / 100 : '')),
+      cycle: plan.cycle || 'daily',
+      durationDays: String(plan.durationDays || 180),
+      investmentRoiPct: String(plan.investmentRoiPct ?? 0),
+      dailyProfit: String(plan.dailyProfit ?? ((plan.dailyProfitPaise || 0) / 100)),
+      purchaseLimit: String(plan.purchaseLimit || 2),
+      riskLabel: plan.riskLabel || 'See plan documents',
+      termsUrl: plan.termsUrl || '',
+      isActive: Boolean(plan.isActive),
+      comingSoon: Boolean(plan.comingSoon),
+      imageUrl: plan.imageUrl || '',
+    })
+    openPlanRoute('edit', plan._id)
+  }
+  async function deletePlan(plan) {
+    if (!window.confirm('Delete this plan permanently? Plans with investment history cannot be deleted.')) return
+    const deleted = await mutate('/admin/plans/' + plan._id, 'DELETE', {}, 'Plan deleted')
+    if (deleted) openPlanRoute('list')
   }
   async function savePlanPrice(plan) {
     const price = planPrices[plan._id] ?? plan.price ?? ''
@@ -1432,7 +1535,7 @@ function AdminPage({ notify, onRefresh, onExit }) {
       <div className="admin-sidebar-footer"><span><i/> Admin session active</span><button type="button" onClick={onExit}><Icon name="arrowUp" size={16}/>Return to Arvo</button></div>
     </aside>
     <section className="admin-workspace-main">
-      <header className="admin-header"><div className="admin-header-title"><button type="button" className="admin-menu-trigger" aria-label="Open admin navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}><Icon name="list" size={20}/></button><div><span className="admin-header-kicker">ARVO CONTROL CENTRE <i>/</i> {tab.toUpperCase()}</span><h1>{titleForTab[tab]}</h1><p>{descriptionForTab[tab]}</p></div></div><div className="admin-header-actions"><span className="admin-live-pill"><i/>Admin workspace</span><button type="button" className="admin-view-site" onClick={onExit}><Icon name="home" size={16}/><span>View site</span></button></div></header>
+      <header className="admin-header"><div className="admin-header-title"><button type="button" className="admin-menu-trigger" aria-label="Open admin navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}><Icon name="list" size={20}/></button><div><span className="admin-header-kicker">ARVO CONTROL CENTRE <i>/</i> {tab === 'Plans' && planRoute.view !== 'list' ? 'PLANS / ' + planRoute.view.toUpperCase() : tab.toUpperCase()}</span><h1>{tab === 'Plans' ? (planRoute.view === 'detail' ? (selectedPlan?.name || 'Plan details') : planRoute.view === 'edit' ? 'Edit investment plan' : planRoute.view === 'add' ? 'Add investment plan' : titleForTab[tab]) : titleForTab[tab]}</h1><p>{tab === 'Plans' && planRoute.view !== 'list' ? (planRoute.view === 'detail' ? 'Review this plan’s terms, return and publishing status.' : planRoute.view === 'edit' ? 'Update the plan information, pricing and availability.' : 'Create a plan with its own fixed amount, returns and duration.') : descriptionForTab[tab]}</p></div></div><div className="admin-header-actions"><span className="admin-live-pill"><i/>Admin workspace</span><button type="button" className="admin-view-site" onClick={onExit}><Icon name="home" size={16}/><span>View site</span></button></div></header>
       <div className="admin-view-body">{busy && <div className="inline-loading">Loading…</div>}{error && <p className="form-error admin-error">{error}</p>}
     {tab === 'Overview' && data?.overview && <><div className="admin-stat-grid">{[['Users',data.overview.users],['Active users',data.overview.activeUsers],['Published plans',data.overview.plans],['Pending deposits',data.overview.pendingDeposits],['Pending withdrawals',data.overview.pendingWithdrawals],['Plan applications',data.overview.pendingApplications]].map(([label,value]) => <div className="admin-stat" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><section className="section-block"><div className="section-heading"><div><span className="eyebrow">LATEST LEDGER ENTRIES</span><h2>Recent account activity</h2></div><button className="inline-link" onClick={() => openTab('Ledger')}>Open log <Icon name="chevron" size={15}/></button></div><LedgerTable entries={data.overview.recentEntries || []}/></section></>}
     {tab === 'Deposits' && <RequestTable items={data?.deposits || []} type="deposit" onDecision={(item, decision) => mutate(`/admin/deposits/${item._id}/review`, 'PATCH', { decision }, `Deposit ${decision}ed`)}/>}
@@ -1440,8 +1543,37 @@ function AdminPage({ notify, onRefresh, onExit }) {
     {tab === 'Applications' && <RequestTable items={data?.applications || []} type="application" onDecision={(item, decision) => mutate(`/admin/applications/${item._id}/review`, 'PATCH', { decision }, `Application ${decision}ed`)}/>}
     {tab === 'Positions' && <AdminPositions positions={data?.positions || []} busy={busy} onRelease={(position) => mutate(`/admin/positions/${position._id}/release-due`, 'POST', {}, 'Due plan return released')}/>}
     {tab === 'Rewards' && <AdminRewards claims={data?.claims || []} busy={busy} onReview={(claim, decision, note) => mutate(`/admin/rewards/${claim._id}/review`, 'PATCH', { decision, note }, `Reward ${decision}ed`)}/>}
-    {tab === 'Plans' && <div className="admin-columns"><form className="admin-form-card" onSubmit={addPlan}><span className="eyebrow">PUBLISH A PLAN</span><h3>New investment plan</h3><label>Plan name<input className="form-input" value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} required/></label><label>Slug<input className="form-input" value={planForm.slug} onChange={(e) => setPlanForm({ ...planForm, slug: e.target.value })} placeholder="Auto-generated from name"/></label><label>Category<select className="form-input" value={planForm.category} onChange={(e) => setPlanForm({ ...planForm, category: e.target.value })}><option value="Daily">Daily</option><option value="VIP">VIP</option></select></label><label>Short summary<textarea className="form-input" value={planForm.summary} onChange={(e) => setPlanForm({ ...planForm, summary: e.target.value })} maxLength="500"/></label><label>Plan details<textarea className="form-input" value={planForm.details} onChange={(e) => setPlanForm({ ...planForm, details: e.target.value })}/></label><label>Investment amount (INR)<input className="form-input" type="number" min="0.01" step="0.01" value={planForm.price} onChange={(e) => setPlanForm({ ...planForm, price: e.target.value })} required inputMode="decimal"/></label><label>Purchase limit per user<input className="form-input" type="number" min="1" max="1000" step="1" value={planForm.purchaseLimit} onChange={(e) => setPlanForm({ ...planForm, purchaseLimit: e.target.value })} required inputMode="numeric"/></label><label>Investment cycle<select className="form-input" value={planForm.cycle} onChange={(e) => setPlanForm({ ...planForm, cycle: e.target.value })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option><option value="one_time">One time</option></select></label><label>Duration (days)<input className="form-input" type="number" min="1" max="36500" step="1" value={planForm.durationDays} onChange={(e) => setPlanForm({ ...planForm, durationDays: e.target.value })} required inputMode="numeric"/></label><label>Investment ROI (%)<input className="form-input" type="number" min="0" max="10000" step="0.01" value={planForm.investmentRoiPct} onChange={(e) => setPlanForm({ ...planForm, investmentRoiPct: e.target.value })} required inputMode="decimal"/></label><label>Daily profit (INR)<input className="form-input" type="number" min="0" step="0.01" value={planForm.dailyProfit} onChange={(e) => setPlanForm({ ...planForm, dailyProfit: e.target.value })} required inputMode="decimal"/></label><div className="admin-plan-profit-preview"><span>Total profit · daily profit × days</span><strong>{formatINR((Number(planForm.dailyProfit || 0) * Number(planForm.durationDays || 0)) * 100, true)}</strong></div><p className="admin-plan-example">Example: ₹450 daily profit × 180 days = ₹81,000 total profit.</p><label>Risk label<input className="form-input" value={planForm.riskLabel} onChange={(e) => setPlanForm({ ...planForm, riskLabel: e.target.value })}/></label><label>Terms URL<input className="form-input" type="url" value={planForm.termsUrl} onChange={(e) => setPlanForm({ ...planForm, termsUrl: e.target.value })} placeholder="https://"/></label><label className="checkbox-row plan-coming-soon"><input type="checkbox" checked={Boolean(planForm.comingSoon)} onChange={(e) => setPlanForm({ ...planForm, comingSoon: e.target.checked })}/> Mark as coming soon</label><div className="plan-image-field"><span className="plan-image-title">Plan image <span>(optional)</span></span><label className="plan-image-picker"><span>{planForm.imageUrl ? 'Replace plan image' : 'Choose plan image'}</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePlanImage}/></label><span className="plan-image-help">JPEG, PNG or WebP. Optimized for faster mobile loading.</span>{planForm.imageUrl && <div className="plan-image-preview"><img src={planForm.imageUrl} alt="Plan preview"/><button type="button" className="outline-button compact-button" onClick={() => setPlanForm((current) => ({ ...current, imageUrl: '' }))}>Remove image</button></div>}</div><button className="primary-button" disabled={busy}>Publish plan</button></form><div className="admin-table-card"><span className="eyebrow">CURRENT PLANS</span>{(data?.plans || []).map((plan) => <div className="admin-list-row admin-plan-row" key={plan._id}>{plan.imageUrl && <img className="admin-plan-thumb" src={plan.imageUrl} alt=""/>}<div className="admin-plan-summary"><strong>{plan.name}</strong><span>{plan.pricePaise ? formatINR(plan.pricePaise, true) : 'Investment not set'} · {formatINR(plan.dailyProfitPaise || 0, true)} / day × {plan.durationDays || 0} days = {formatINR(plan.profitReturnPaise || 0, true)} · Limit {plan.purchaseLimit || 2} / user · {plan.comingSoon ? 'Coming soon' : plan.isActive ? 'Active' : 'Hidden'}</span></div><label className="admin-plan-price"><span>Fixed price (INR)</span><input className="form-input" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="Enter price" value={planPrices[plan._id] ?? plan.price ?? ''} onChange={(event) => setPlanPrices((current) => ({ ...current, [plan._id]: event.target.value }))}/></label><AdminPlanTerms plan={plan} busy={busy} onSave={savePlanTerms}/><div className="admin-plan-actions"><button className="outline-button compact-button" disabled={busy || !String(planPrices[plan._id] ?? plan.price ?? '').trim()} onClick={() => savePlanPrice(plan)}>Save price</button><label className="outline-button compact-button plan-image-change">{plan.imageUrl ? 'Change image' : 'Add image'}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => updatePlanImage(plan, event)}/></label>{plan.imageUrl && <button className="outline-button compact-button" onClick={() => mutate(`/admin/plans/${plan._id}`, 'PATCH', { ...plan, price: plan.price, imageUrl: '' }, 'Plan image removed')}>Remove</button>}<button className="outline-button compact-button" disabled={busy || !plan.pricePaise} onClick={() => mutate(`/admin/plans/${plan._id}`, 'PATCH', { ...plan, price: plan.price, comingSoon: !plan.comingSoon, isActive: true }, plan.comingSoon ? 'Plan opened for applications' : 'Plan marked coming soon')}>{plan.comingSoon ? 'Open applications' : 'Mark coming soon'}</button><button className="outline-button compact-button" disabled={busy || (!plan.isActive && !plan.pricePaise)} onClick={() => mutate(`/admin/plans/${plan._id}`, 'PATCH', { ...plan, price: plan.price, isActive: !plan.isActive }, plan.isActive ? 'Plan hidden' : 'Plan published')}>{plan.isActive ? 'Hide' : 'Publish'}</button></div></div>)}</div></div>}
-    {tab === 'Users' && <><form className="admin-search" onSubmit={(e) => { e.preventDefault(); load('Users') }}><input className="form-input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search mobile or name"/><button className="outline-button">Search</button></form><div className="admin-table-card">{(data?.users || []).map((item) => <div className="admin-user-row" key={item.id}><div><strong>{item.name || 'New member'}</strong><span>+91 {item.mobile} · {item.email || 'No email'}</span></div><span className="admin-role-pill">{item.role === 'admin' ? 'Administrator' : 'Member'}</span><button className="outline-button compact-button" onClick={() => mutate(`/admin/users/${item.id}`, 'PATCH', { role: item.role === 'admin' ? 'user' : 'admin' }, item.role === 'admin' ? 'Administrator access removed' : 'Administrator access granted')}>{item.role === 'admin' ? 'Remove admin' : 'Make admin'}</button><button className="outline-button compact-button" onClick={() => mutate(`/admin/users/${item.id}`, 'PATCH', { status: item.status === 'active' ? 'blocked' : 'active' }, item.status === 'active' ? 'User blocked' : 'User activated')}>{item.status === 'active' ? 'Block' : 'Activate'}</button></div>)}</div></>}
+    {tab === 'Plans' && <>
+      {planRoute.view === 'list' && <section className="admin-plan-page">
+        <div className="admin-plan-page-toolbar"><div><span className="eyebrow">PLAN CATALOGUE</span><h2>Current plans</h2><p>Select a plan to view its full details, edit it or delete it.</p></div><button type="button" className="primary-button" onClick={() => { setPlanForm({ name: '', slug: '', category: 'Daily', summary: '', details: '', price: '', cycle: 'daily', durationDays: '180', investmentRoiPct: '0', dailyProfit: '0', purchaseLimit: '2', riskLabel: 'See plan documents', termsUrl: '', isActive: true, comingSoon: false, imageUrl: '' }); openPlanRoute('add') }}><Icon name="plus" size={17}/>Add plan</button></div>
+        <div className="admin-plan-record-list">{(data?.plans || []).map((plan) => <button type="button" className="admin-plan-record" key={plan._id} onClick={() => openPlanRoute('detail', plan._id)}>
+          {plan.imageUrl ? <img className="admin-plan-thumb" src={plan.imageUrl} alt=""/> : <span className="admin-plan-thumb admin-plan-thumb-empty"><Icon name="layers" size={20}/></span>}
+          <span className="admin-plan-record-main"><span className="admin-plan-record-title"><strong>{plan.name}</strong><span className="admin-plan-category">{plan.category || 'Plan'}</span></span><span className="admin-plan-record-meta">{plan.pricePaise ? formatINR(plan.pricePaise, true) : 'Investment not set'} · {formatINR(plan.dailyProfitPaise || 0, true)} / day × {plan.durationDays || 0} days = {formatINR(plan.profitReturnPaise || 0, true)} · Limit {plan.purchaseLimit || 2} / user</span></span>
+          <span className={'admin-plan-status ' + (plan.comingSoon ? 'coming' : plan.isActive ? 'active' : 'hidden')}>{plan.comingSoon ? 'Coming soon' : plan.isActive ? 'Active' : 'Hidden'}</span><Icon name="chevron" size={19}/>
+        </button>)}{!busy && !(data?.plans || []).length && <div className="admin-plan-empty">No plans yet. Add your first investment plan.</div>}</div>
+      </section>}
+      {planRoute.view === 'detail' && <section className="admin-plan-detail-page">
+        <button type="button" className="admin-plan-back" onClick={() => openPlanRoute('list')}><Icon name="chevron" size={17}/>All plans</button>
+        {selectedPlan ? <>
+          <div className="admin-plan-detail-card">
+            {selectedPlan.imageUrl ? <img className="admin-plan-detail-image" src={selectedPlan.imageUrl} alt={selectedPlan.name}/> : <div className="admin-plan-detail-placeholder"><Icon name="layers" size={34}/><span>Plan image not added</span></div>}
+            <div className="admin-plan-detail-content">
+              <div className="admin-plan-detail-heading"><div><span className="eyebrow">{selectedPlan.category || 'INVESTMENT PLAN'} · {selectedPlan.slug}</span><h2>{selectedPlan.name}</h2><p>{selectedPlan.summary || 'No short summary has been added.'}</p></div><span className={'admin-plan-status ' + (selectedPlan.comingSoon ? 'coming' : selectedPlan.isActive ? 'active' : 'hidden')}>{selectedPlan.comingSoon ? 'Coming soon' : selectedPlan.isActive ? 'Active' : 'Hidden'}</span></div>
+              <div className="admin-plan-facts-grid"><div><span>Investment amount</span><strong>{selectedPlan.pricePaise ? formatINR(selectedPlan.pricePaise, true) : 'Not set'}</strong></div><div><span>Daily profit</span><strong>{formatINR(selectedPlan.dailyProfitPaise || 0, true)}</strong></div><div><span>Duration</span><strong>{selectedPlan.durationDays || 0} days</strong></div><div><span>Total profit</span><strong>{formatINR(selectedPlan.profitReturnPaise || 0, true)}</strong></div><div><span>Investment cycle</span><strong>{String(selectedPlan.cycle || 'daily').replace('_', ' ')}</strong></div><div><span>Investment ROI</span><strong>{selectedPlan.investmentRoiPct || 0}%</strong></div><div><span>Purchase limit</span><strong>{selectedPlan.purchaseLimit || 2} per user</strong></div><div><span>Risk label</span><strong>{selectedPlan.riskLabel || '—'}</strong></div></div>
+              {selectedPlan.details && <div className="admin-plan-detail-description"><span className="eyebrow">PLAN DETAILS</span><p>{selectedPlan.details}</p></div>}
+              {selectedPlan.termsUrl && <a className="inline-link admin-plan-terms-link" href={selectedPlan.termsUrl} target="_blank" rel="noreferrer">Open plan terms <Icon name="chevron" size={15}/></a>}
+              <div className="admin-plan-detail-actions"><button type="button" className="primary-button" onClick={() => editPlan(selectedPlan)}>Edit plan</button><button type="button" className="admin-plan-delete" disabled={busy} onClick={() => deletePlan(selectedPlan)}>Delete plan</button><button type="button" className="outline-button" onClick={() => openPlanRoute('list')}>Back to plans</button></div>
+            </div>
+          </div>
+        </> : busy ? <div className="admin-plan-empty">Loading plan details…</div> : <div className="admin-plan-empty">Plan not found. It may have been removed.<button type="button" className="outline-button compact-button" onClick={() => openPlanRoute('list')}>Return to plans</button></div>}
+      </section>}
+      {(planRoute.view === 'add' || planRoute.view === 'edit') && <form className="admin-form-card admin-plan-editor" onSubmit={planRoute.view === 'edit' ? saveEditedPlan : addPlan}>
+        <div className="admin-plan-editor-heading"><div><span className="eyebrow">{planRoute.view === 'edit' ? 'EDIT PLAN' : 'PUBLISH A PLAN'}</span><h2>{planRoute.view === 'edit' ? 'Edit investment plan' : 'New investment plan'}</h2><p>{planRoute.view === 'edit' ? 'Update the plan terms, visibility or image.' : 'Set the amount, cycle, returns and image for this plan.'}</p></div><button type="button" className="outline-button" onClick={() => openPlanRoute(planRoute.view === 'edit' ? 'detail' : 'list', planRoute.view === 'edit' ? planRoute.planId : '')}>Cancel</button></div>
+        <div className="admin-plan-editor-grid"><label>Plan name<input className="form-input" value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} required/></label><label>Slug<input className="form-input" value={planForm.slug} onChange={(e) => setPlanForm({ ...planForm, slug: e.target.value })} placeholder="Auto-generated from name"/></label><label>Category<select className="form-input" value={planForm.category} onChange={(e) => setPlanForm({ ...planForm, category: e.target.value })}><option value="Daily">Daily</option><option value="VIP">VIP</option></select></label><label>Investment amount (INR)<input className="form-input" type="number" min="0.01" step="0.01" value={planForm.price} onChange={(e) => setPlanForm({ ...planForm, price: e.target.value })} required inputMode="decimal"/></label><label className="admin-plan-editor-wide">Short summary<textarea className="form-input" value={planForm.summary} onChange={(e) => setPlanForm({ ...planForm, summary: e.target.value })} maxLength="500"/></label><label className="admin-plan-editor-wide">Plan details<textarea className="form-input" value={planForm.details} onChange={(e) => setPlanForm({ ...planForm, details: e.target.value })}/></label><label>Purchase limit per user<input className="form-input" type="number" min="1" max="1000" step="1" value={planForm.purchaseLimit} onChange={(e) => setPlanForm({ ...planForm, purchaseLimit: e.target.value })} required inputMode="numeric"/></label><label>Investment cycle<select className="form-input" value={planForm.cycle} onChange={(e) => setPlanForm({ ...planForm, cycle: e.target.value })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option><option value="one_time">One time</option></select></label><label>Duration (days)<input className="form-input" type="number" min="1" max="36500" step="1" value={planForm.durationDays} onChange={(e) => setPlanForm({ ...planForm, durationDays: e.target.value })} required inputMode="numeric"/></label><label>Investment ROI (%)<input className="form-input" type="number" min="0" max="10000" step="0.01" value={planForm.investmentRoiPct} onChange={(e) => setPlanForm({ ...planForm, investmentRoiPct: e.target.value })} required inputMode="decimal"/></label><label>Daily profit (INR)<input className="form-input" type="number" min="0" step="0.01" value={planForm.dailyProfit} onChange={(e) => setPlanForm({ ...planForm, dailyProfit: e.target.value })} required inputMode="decimal"/></label><label>Risk label<input className="form-input" value={planForm.riskLabel} onChange={(e) => setPlanForm({ ...planForm, riskLabel: e.target.value })}/></label><label>Terms URL<input className="form-input" type="url" value={planForm.termsUrl} onChange={(e) => setPlanForm({ ...planForm, termsUrl: e.target.value })} placeholder="https://"/></label><div className="admin-plan-profit-preview admin-plan-editor-wide"><span>Total profit · daily profit × days</span><strong>{formatINR((Number(planForm.dailyProfit || 0) * Number(planForm.durationDays || 0)) * 100, true)}</strong></div><label className="checkbox-row plan-coming-soon"><input type="checkbox" checked={Boolean(planForm.comingSoon)} onChange={(e) => setPlanForm({ ...planForm, comingSoon: e.target.checked })}/> Mark as coming soon</label>{planRoute.view === 'edit' && <label className="checkbox-row plan-coming-soon"><input type="checkbox" checked={Boolean(planForm.isActive)} onChange={(e) => setPlanForm({ ...planForm, isActive: e.target.checked })}/> Plan visible to members</label>}
+        <div className="plan-image-field admin-plan-editor-wide"><span className="plan-image-title">Plan image <span>(optional)</span></span><label className="plan-image-picker"><span>{planForm.imageUrl ? 'Replace plan image' : 'Choose plan image'}</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePlanImage}/></label><span className="plan-image-help">JPEG, PNG or WebP. Optimized for faster mobile loading.</span>{planForm.imageUrl && <div className="plan-image-preview"><img src={planForm.imageUrl} alt="Plan preview"/><button type="button" className="outline-button compact-button" onClick={() => setPlanForm((current) => ({ ...current, imageUrl: '' }))}>Remove image</button></div>}</div>
+        <div className="admin-plan-editor-actions admin-plan-editor-wide"><button className="primary-button" disabled={busy}>{planRoute.view === 'edit' ? 'Save changes' : 'Publish plan'}</button><button type="button" className="outline-button" onClick={() => openPlanRoute(planRoute.view === 'edit' ? 'detail' : 'list', planRoute.view === 'edit' ? planRoute.planId : '')}>Cancel</button></div>
+      </form>}
+    </>}{tab === 'Users' && <><form className="admin-search" onSubmit={(e) => { e.preventDefault(); load('Users') }}><input className="form-input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search mobile or name"/><button className="outline-button">Search</button></form><div className="admin-table-card">{(data?.users || []).map((item) => <div className="admin-user-row" key={item.id}><div><strong>{item.name || 'New member'}</strong><span>+91 {item.mobile} · {item.email || 'No email'}</span></div><span className="admin-role-pill">{item.role === 'admin' ? 'Administrator' : 'Member'}</span><button className="outline-button compact-button" onClick={() => mutate(`/admin/users/${item.id}`, 'PATCH', { role: item.role === 'admin' ? 'user' : 'admin' }, item.role === 'admin' ? 'Administrator access removed' : 'Administrator access granted')}>{item.role === 'admin' ? 'Remove admin' : 'Make admin'}</button><button className="outline-button compact-button" onClick={() => mutate(`/admin/users/${item.id}`, 'PATCH', { status: item.status === 'active' ? 'blocked' : 'active' }, item.status === 'active' ? 'User blocked' : 'User activated')}>{item.status === 'active' ? 'Block' : 'Activate'}</button></div>)}</div></>}
     {tab === 'Themes' && settings && <ThemeStudio activeTheme={settings.activeTheme || 'emerald'} draftTheme={themeDraft} onSelect={setThemeDraft} onPublish={publishTheme} busy={busy}/>}
     {tab === 'Settings' && settings && <div className="admin-settings-grid"><section className="admin-form-card"><span className="eyebrow">DEPOSIT METHODS</span><h3>Payment instructions</h3><p>These instructions appear to users. Requests stay pending until an administrator verifies the payment outside Arvo.</p>{(settings.paymentMethods || []).map((method, index) => <div className="method-edit-row" key={`${method.key}-${index}`}><label>Label<input className="form-input" value={method.label} onChange={(e) => setSettings({ ...settings, paymentMethods: settings.paymentMethods.map((item, i) => i === index ? { ...item, label: e.target.value } : item) })}/></label><label>Instructions<textarea className="form-input" value={method.instructions} onChange={(e) => setSettings({ ...settings, paymentMethods: settings.paymentMethods.map((item, i) => i === index ? { ...item, instructions: e.target.value } : item) })}/></label><label className="checkbox-row"><input type="checkbox" checked={method.active} onChange={(e) => setSettings({ ...settings, paymentMethods: settings.paymentMethods.map((item, i) => i === index ? { ...item, active: e.target.checked } : item) })}/> Active</label><button className="text-button" onClick={() => setSettings({ ...settings, paymentMethods: settings.paymentMethods.filter((_, i) => i !== index) })}>Remove</button></div>)}<div className="method-add-form"><label>Key<input className="form-input" value={methodForm.key} onChange={(e) => setMethodForm({ ...methodForm, key: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} placeholder="upi-main"/></label><label>Display label<input className="form-input" value={methodForm.label} onChange={(e) => setMethodForm({ ...methodForm, label: e.target.value })} placeholder="UPI transfer"/></label><label>Payment instructions<textarea className="form-input" value={methodForm.instructions} onChange={(e) => setMethodForm({ ...methodForm, instructions: e.target.value })} placeholder="Add the payment details users should see"/></label><button className="outline-button" type="button" onClick={addPaymentMethod}><Icon name="plus" size={15}/> Add method</button></div><button className="primary-button" onClick={saveSettings} disabled={busy}>Save platform settings</button></section><section className="admin-form-card admin-reward-settings"><span className="eyebrow">REWARD RULES</span><h3>Referral and bonus policy</h3><p>Rates use approved plan activity. Claims and scheduled returns require administrator review before wallet credit.</p><label className="checkbox-row"><input type="checkbox" checked={rewardDraft.enabled} onChange={(e) => setRewardDraft({ ...rewardDraft, enabled: e.target.checked })}/> Enable rewards</label><label>Welcome bonus (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.welcomeBonus} onChange={(e) => setRewardDraft({ ...rewardDraft, welcomeBonus: e.target.value })}/><small>Requires an accepted deposit and an accepted plan application.</small></label><label>Direct referral joining bonus (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.joiningBonus} onChange={(e) => setRewardDraft({ ...rewardDraft, joiningBonus: e.target.value })}/><small>Queued for review when a referred member registers.</small></label><div className="referral-level-editor"><div className="referral-level-heading"><strong>Plan referral commission</strong><span>Percentage of an accepted plan investment paid to each configured sponsor level.</span></div>{(rewardDraft.referralLevels || []).map((item, index) => <div className="referral-level-row" key={index}><label>Level {index + 1} commission (%)<input className="form-input" type="number" min="0" max="100" step="0.01" value={item.commissionPct} onChange={(e) => setRewardDraft((current) => ({ ...current, referralLevels: current.referralLevels.map((level, row) => row === index ? { ...level, commissionPct: e.target.value } : level) }))}/></label><button type="button" className="outline-button compact-button" onClick={() => setRewardDraft((current) => ({ ...current, referralLevels: current.referralLevels.filter((_, row) => row !== index) }))}>Remove level</button></div>)}{!(rewardDraft.referralLevels || []).length && <p className="referral-level-empty">No plan referral commission levels are active.</p>}<button type="button" className="outline-button compact-button" disabled={(rewardDraft.referralLevels || []).length >= 20} onClick={() => setRewardDraft((current) => ({ ...current, referralLevels: [...(current.referralLevels || []), { commissionPct: '0' }] }))}>Add referral level</button></div><label>Level 1 first deposit bonus (%)<input className="form-input" type="number" min="0" max="100" step="0.01" value={rewardDraft.firstDepositLevel1Pct} onChange={(e) => setRewardDraft({ ...rewardDraft, firstDepositLevel1Pct: e.target.value })}/><small>Paid to the direct referrer after the referred member’s first deposit is approved.</small></label><label>Team milestone threshold (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.teamMilestone} onChange={(e) => setRewardDraft({ ...rewardDraft, teamMilestone: e.target.value })}/></label><label>Team milestone reward (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.teamMilestoneReward} onChange={(e) => setRewardDraft({ ...rewardDraft, teamMilestoneReward: e.target.value })}/></label><label>Daily invite reward (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.dailyInviteReward} onChange={(e) => setRewardDraft({ ...rewardDraft, dailyInviteReward: e.target.value })}/><small>Requires a direct referral’s accepted plan application that day.</small></label><button className="primary-button" onClick={saveSettings} disabled={busy}>Save reward policy</button></section><section className="admin-form-card"><span className="eyebrow">APP THEMES</span><h3>Available themes</h3><p>All users see the one theme published in the Themes tab.</p><div className="theme-admin-list">{themes.map((item) => <span key={item.id}><i style={{ background: item.colors[0] }}/>{item.name}{settings.activeTheme === item.id ? ' · Live' : ''}</span>)}</div><span className="eyebrow settings-note">EMAIL SETTINGS</span><p className={integrations?.emailConfigured ? 'integration-state integration-ready' : 'integration-state'}>{integrations?.emailConfigured ? 'SMTP is configured. Email verification messages can be sent.' : 'SMTP is not configured. Add SMTP_HOST, SMTP_USER and SMTP_PASSWORD to the API environment to enable verification email.'}</p><span className="eyebrow settings-note">LANGUAGE CODES</span><label>Enabled content languages<input className="form-input" value={languagesText} onChange={(e) => setLanguagesText(e.target.value)} placeholder="en, hi"/></label><p>Use ISO language codes for content records. Add translated content for each code before publishing it.</p><button className="primary-button" onClick={saveSettings} disabled={busy}>Save platform settings</button></section></div>}
     {tab === 'Content' && <ContentManager onChanged={onRefresh}/>}
