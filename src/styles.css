@@ -751,3 +751,13 @@ h1, h2, h3 { font-family: 'Manrope', 'DM Sans', sans-serif; }
   .team-activity-row > b { font-size:10px; }
   .team-member-pagination { gap:9px; }
 }
+
+.referral-level-editor { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--border); border-radius: 11px; background: var(--card-soft); }
+.referral-level-heading { display: grid; gap: 4px; }
+.referral-level-heading strong { color: var(--text); font-size: 10px; }
+.referral-level-heading span, .referral-level-empty { color: var(--muted); font-size: 8px; line-height: 1.5; }
+.referral-level-list { display: grid; gap: 7px; }
+.referral-level-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); }
+.referral-level-editor > .outline-button { justify-self: start; }
+.referral-level-empty { margin: 0; }
+@media (max-width: 560px) { .referral-level-row { grid-template-columns: minmax(0,1fr); } .referral-level-row > button { justify-self: start; } }
