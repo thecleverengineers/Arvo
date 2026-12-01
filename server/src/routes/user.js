@@ -11,7 +11,7 @@ import { queueReferralRewards, queueWelcomeReward } from '../rewards.js'
 const router = Router()
 const mobileSchema = z.string().regex(/^\d{10}$/)
 const idempotencySchema = z.string().trim().regex(/^[A-Za-z0-9._:-]{8,128}$/)
-const amountError = { error: 'Enter an amount in USDT with up to two decimal places.' }
+const amountError = { error: 'Enter an amount in INR with up to two decimal places.' }
 const mpinLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 6, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many MPIN verification attempts. Try again later.' } })
 
 function getRequestKey(req, res) {
@@ -169,7 +169,7 @@ router.get('/wallet', requireAuth, asyncRoute(async (req, res) => {
     { $group: { _id: '$planId', count: { $sum: 1 } } },
   ])
   res.json({
-    wallet: { currency: 'USDT', availablePaise: wallet.availablePaise, investedPaise: wallet.investedPaise, reservedPaise: wallet.reservedPaise, available: asRupees(wallet.availablePaise), invested: asRupees(wallet.investedPaise), reserved: asRupees(wallet.reservedPaise) },
+    wallet: { currency: 'INR', availablePaise: wallet.availablePaise, investedPaise: wallet.investedPaise, reservedPaise: wallet.reservedPaise, available: asRupees(wallet.availablePaise), invested: asRupees(wallet.investedPaise), reserved: asRupees(wallet.reservedPaise) },
     transactions,
     deposits,
     withdrawals,
@@ -208,13 +208,12 @@ router.post('/withdrawals', requireAuth, asyncRoute(async (req, res) => {
   if (prior) return res.json({ withdrawal: prior, replayed: true })
   const amountPaise = toPaise(req.body?.amount)
   if (!amountPaise) return res.status(400).json(amountError)
-  const payoutNetwork = String(req.body?.payoutNetwork || '').trim()
-  const payoutAddress = String(req.body?.payoutAddress || '').trim()
+  const payoutMethod = String(req.body?.payoutMethod || '').trim()
+  const payoutDetails = String(req.body?.payoutDetails || '').trim()
   const payoutNote = String(req.body?.payoutNote || '').trim().slice(0, 300)
-  const networks = ['TRC20', 'ERC20', 'BEP20', 'Polygon']
-  if (!networks.includes(payoutNetwork)) return res.status(400).json({ error: 'Choose a supported USDT network.' })
-  const addressPattern = payoutNetwork === 'TRC20' ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/ : /^0x[a-fA-F0-9]{40}$/
-  if (!addressPattern.test(payoutAddress)) return res.status(400).json({ error: payoutNetwork === 'TRC20' ? 'Enter a valid TRC20 address.' : 'Enter a valid EVM address for this network.' })
+  if (!['UPI', 'Bank transfer'].includes(payoutMethod)) return res.status(400).json({ error: 'Choose UPI or bank transfer.' })
+  if (payoutDetails.length < 5 || payoutDetails.length > 300) return res.status(400).json({ error: 'Enter valid UPI or bank account details.' })
+  if (payoutMethod === 'UPI' && !payoutDetails.includes('@')) return res.status(400).json({ error: 'Enter a valid UPI ID.' })
   const withdrawal = await withTransaction(async (session) => {
     const priorInTransaction = await Withdrawal.findOne({ userId: req.user._id, requestKey }).session(session)
     if (priorInTransaction) return priorInTransaction
@@ -227,7 +226,7 @@ router.post('/withdrawals', requireAuth, asyncRoute(async (req, res) => {
     wallet.availablePaise -= amountPaise
     wallet.reservedPaise += amountPaise
     await wallet.save({ session })
-    const [created] = await Withdrawal.create([{ userId: req.user._id, requestKey, amountPaise, payoutNetwork, payoutAddress, payoutNote }], { session })
+    const [created] = await Withdrawal.create([{ userId: req.user._id, requestKey, amountPaise, payoutMethod, payoutDetails, payoutNote }], { session })
     await ledger(session, { userId: req.user._id, kind: 'withdrawal_hold', direction: 'debit', amountPaise, status: 'reserved', referenceType: 'withdrawal', referenceId: created._id, description: 'Withdrawal request reserved' })
     return created
   })
@@ -294,7 +293,7 @@ router.post('/plans/:id/apply', requireAuth, asyncRoute(async (req, res) => {
       if (!amountPaise) fail(400, amountError.error)
       if (amountPaise !== plan.pricePaise) {
         const fixedAmount = asRupees(plan.pricePaise).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-        fail(400, 'This plan has a fixed price of USDT ' + fixedAmount + '.')
+        fail(400, 'This plan has a fixed price of INR ' + fixedAmount + '.')
       }
       const purchaseLimit = Math.max(1, Number(plan.purchaseLimit) || 2)
       const priorPurchases = await PlanApplication.countDocuments({
