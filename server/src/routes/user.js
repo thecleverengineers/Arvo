@@ -543,7 +543,7 @@ router.get('/rewards', requireAuth, asyncRoute(async (req, res) => {
       enabled: Boolean(policy.enabled),
       welcomeBonusPaise: Number(policy.welcomeBonusPaise || 0),
       referralRates: referralCommissionLevels(policy).map((item) => Number(item.commissionPct || 0)),
-      joiningBonusPaise: Number(policy.joiningBonusPaise || 0),
+      referralJoinBonusPaise: Number(policy.referralJoinBonusPaise || 0),
       firstDepositLevel1Pct: Number(policy.firstDepositLevel1Pct || 0),
       teamMilestonePaise: Number(policy.teamMilestonePaise || 0),
       teamMilestoneRewardPaise: Number(policy.teamMilestoneRewardPaise || 0),
