@@ -4,7 +4,7 @@ import { AuditLog, ContentItem, Deposit, InvestmentPlan, LedgerEntry, PlanApplic
 import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
-import { queueReferralRewards, queueWelcomeReward } from '../rewards.js'
+import { queueFirstDepositReferralReward, queueReferralRewards, queueWelcomeReward } from '../rewards.js'
 
 const router = Router()
 router.use(requireAuth, requireAdmin)
@@ -149,6 +149,7 @@ router.patch('/deposits/:id/review', asyncRoute(async (req, res) => {
       await wallet.save({ session })
       await ledger(session, { userId: record.userId, kind: 'deposit', direction: 'credit', amountPaise: record.amountPaise, referenceType: 'deposit', referenceId: record._id, description: 'Deposit accepted by administrator' })
       await queueWelcomeReward(session, record.userId)
+      await queueFirstDepositReferralReward(session, record)
     }
     await audit(session, req.user._id, `deposit.${status}`, 'deposit', record._id, { amountPaise: record.amountPaise })
     return record
@@ -358,7 +359,7 @@ router.patch('/rewards/:id/review', asyncRoute(async (req, res) => {
       const wallet = await walletFor(current.userId, session)
       wallet.availablePaise += current.amountPaise
       await wallet.save({ session })
-      const kind = current.kind === 'referral_purchase' ? 'referral_reward' : current.kind === 'team_milestone' ? 'team_bonus' : current.kind === 'daily_invite' ? 'daily_bonus' : 'welcome_bonus'
+      const kind = ['referral_purchase', 'referral_deposit'].includes(current.kind) ? 'referral_reward' : current.kind === 'team_milestone' ? 'team_bonus' : current.kind === 'daily_invite' ? 'daily_bonus' : 'welcome_bonus'
       await ledger(session, { userId: current.userId, kind, direction: 'credit', amountPaise: current.amountPaise, referenceType: 'rewardClaim', referenceId: current._id, description: 'Reward approved by administrator' })
     }
     await audit(session, req.user._id, `reward.${current.status}`, 'rewardClaim', current._id, { amountPaise: current.amountPaise, kind: current.kind })
@@ -382,6 +383,9 @@ router.put('/settings', asyncRoute(async (req, res) => {
     rewards: z.object({
       enabled: z.boolean().default(false),
       welcomeBonus: z.coerce.number().min(0).max(1000000).default(0),
+      joiningBonus: z.coerce.number().min(0).max(1000000).default(0),
+      referralLevels: z.array(z.object({ commissionPct: z.coerce.number().min(0).max(100) })).max(20).optional(),
+      firstDepositLevel1Pct: z.coerce.number().min(0).max(100).default(0),
       level1Pct: z.coerce.number().min(0).max(100).default(0),
       level2Pct: z.coerce.number().min(0).max(100).default(0),
       level3Pct: z.coerce.number().min(0).max(100).default(0),
@@ -394,8 +398,22 @@ router.put('/settings', asyncRoute(async (req, res) => {
   const keys = parsed.data.paymentMethods.map((method) => method.key)
   if (new Set(keys).size !== keys.length) return res.status(400).json({ error: 'Payment method keys must be unique.' })
   const { rewards, ...settingsFields } = parsed.data
-  const settings = await PlatformSettings.findOneAndUpdate({ key: 'main' }, { $set: { ...settingsFields, rewards: { enabled: rewards.enabled, welcomeBonusPaise: Math.round(rewards.welcomeBonus * 100), referralLevel1Pct: rewards.level1Pct, referralLevel2Pct: rewards.level2Pct, referralLevel3Pct: rewards.level3Pct, teamMilestonePaise: Math.round(rewards.teamMilestone * 100), teamMilestoneRewardPaise: Math.round(rewards.teamMilestoneReward * 100), dailyInvitePaise: Math.round(rewards.dailyInviteReward * 100) }, updatedBy: req.user._id } }, { new: true, upsert: true, runValidators: true })
-  await AuditLog.create({ actorId: req.user._id, action: 'settings.updated', targetType: 'platformSettings', targetId: settings._id, details: { paymentMethods: settings.paymentMethods.length } })
+  const requestedReferralLevels = rewards.referralLevels ?? [rewards.level1Pct, rewards.level2Pct, rewards.level3Pct].map((commissionPct) => ({ commissionPct }))
+  const referralLevels = requestedReferralLevels.map((item, index) => ({ level: index + 1, commissionPct: item.commissionPct }))
+  const settings = await PlatformSettings.findOneAndUpdate({ key: 'main' }, { $set: { ...settingsFields, rewards: {
+    enabled: rewards.enabled,
+    welcomeBonusPaise: Math.round(rewards.welcomeBonus * 100),
+    joiningBonusPaise: Math.round(rewards.joiningBonus * 100),
+    referralLevels,
+    firstDepositLevel1Pct: rewards.firstDepositLevel1Pct,
+    referralLevel1Pct: referralLevels[0]?.commissionPct || 0,
+    referralLevel2Pct: referralLevels[1]?.commissionPct || 0,
+    referralLevel3Pct: referralLevels[2]?.commissionPct || 0,
+    teamMilestonePaise: Math.round(rewards.teamMilestone * 100),
+    teamMilestoneRewardPaise: Math.round(rewards.teamMilestoneReward * 100),
+    dailyInvitePaise: Math.round(rewards.dailyInviteReward * 100),
+  }, updatedBy: req.user._id } }, { new: true, upsert: true, runValidators: true })
+  await AuditLog.create({ actorId: req.user._id, action: 'settings.updated', targetType: 'platformSettings', targetId: settings._id, details: { paymentMethods: settings.paymentMethods.length, referralLevels: referralLevels.length } })
   res.json({ settings })
 }))
 
