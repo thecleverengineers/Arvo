@@ -10,14 +10,18 @@ export function referralCommissionLevels(policy = {}) {
     .map((commissionPct, index) => ({ level: index + 1, commissionPct: Number(commissionPct || 0) }))
 }
 
-export async function queueJoiningBonus(userId) {
+export async function queueJoiningBonus(joinedUserId) {
   const settings = await PlatformSettings.findOne({ key: 'main' }).lean()
-  const amountPaise = Number(settings?.rewards?.joiningBonusPaise || 0)
+  const amountPaise = Number(settings?.rewards?.referralJoinBonusPaise || 0)
   if (!settings?.rewards?.enabled || amountPaise <= 0) return
-  const claimKey = `joining:${userId}`
+  const joinedUser = await User.findById(joinedUserId).select('referredBy').lean()
+  if (!joinedUser?.referredBy) return
+  const sponsor = await User.findOne({ referralCode: joinedUser.referredBy }).select('_id').lean()
+  if (!sponsor || sponsor._id.equals(joinedUserId)) return
+  const claimKey = `referral-join:${joinedUserId}`
   if (await RewardClaim.exists({ claimKey })) return
   try {
-    await RewardClaim.create({ claimKey, userId, amountPaise, kind: 'joining_bonus' })
+    await RewardClaim.create({ claimKey, userId: sponsor._id, sourceUserId: joinedUserId, level: 1, amountPaise, kind: 'referral_join' })
   } catch (error) {
     if (error.code !== 11000) throw error
   }
