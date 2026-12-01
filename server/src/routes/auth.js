@@ -117,7 +117,7 @@ router.post('/register', authLimiter, asyncRoute(async (req, res) => {
       referralCode: makeReferralCode(),
       referredBy: referrer?.referralCode || '',
     })
-    await Wallet.create({ userId: user._id, currency: 'USDT' })
+    await Wallet.create({ userId: user._id, currency: 'INR' })
     res.cookie('arvo_session', signSession(user), cookieOptions())
     res.status(201).json({ ok: true, user: safeUser(user, { includeAvatar: true }) })
   } catch (error) {
