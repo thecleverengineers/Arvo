@@ -33,7 +33,7 @@ function parsePlan(body, { requirePrice = false } = {}) {
   const parsed = planInput.safeParse(body)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { price, dailyProfit, ...rawPlanData } = parsed.data
-  const inrLabel = (value) => value.replace(/\\bUSDT\\b/gi, 'INR')
+  const inrLabel = (value) => value.replace(/\bUSDT\b/gi, 'INR')
   const planData = {
     ...rawPlanData,
     name: inrLabel(rawPlanData.name),
