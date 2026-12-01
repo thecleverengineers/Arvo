@@ -359,7 +359,7 @@ router.patch('/rewards/:id/review', asyncRoute(async (req, res) => {
       const wallet = await walletFor(current.userId, session)
       wallet.availablePaise += current.amountPaise
       await wallet.save({ session })
-      const kind = ['referral_purchase', 'referral_deposit'].includes(current.kind) ? 'referral_reward' : current.kind === 'team_milestone' ? 'team_bonus' : current.kind === 'daily_invite' ? 'daily_bonus' : 'welcome_bonus'
+      const kind = ['referral_purchase', 'referral_deposit', 'referral_join'].includes(current.kind) ? 'referral_reward' : current.kind === 'team_milestone' ? 'team_bonus' : current.kind === 'daily_invite' ? 'daily_bonus' : 'welcome_bonus'
       await ledger(session, { userId: current.userId, kind, direction: 'credit', amountPaise: current.amountPaise, referenceType: 'rewardClaim', referenceId: current._id, description: 'Reward approved by administrator' })
     }
     await audit(session, req.user._id, `reward.${current.status}`, 'rewardClaim', current._id, { amountPaise: current.amountPaise, kind: current.kind })
@@ -403,7 +403,7 @@ router.put('/settings', asyncRoute(async (req, res) => {
   const settings = await PlatformSettings.findOneAndUpdate({ key: 'main' }, { $set: { ...settingsFields, rewards: {
     enabled: rewards.enabled,
     welcomeBonusPaise: Math.round(rewards.welcomeBonus * 100),
-    joiningBonusPaise: Math.round(rewards.joiningBonus * 100),
+    referralJoinBonusPaise: Math.round(rewards.joiningBonus * 100),
     referralLevels,
     firstDepositLevel1Pct: rewards.firstDepositLevel1Pct,
     referralLevel1Pct: referralLevels[0]?.commissionPct || 0,
