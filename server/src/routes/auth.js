@@ -108,7 +108,7 @@ router.post('/register', authLimiter, asyncRoute(async (req, res) => {
   }
 
   const existing = await User.findOne({ mobile })
-  if (existing) return res.status(409).json({ error: 'This mobile already has an Arvo account. Sign in instead.' })
+  if (existing) return res.status(409).json({ error: 'This mobile already has an VoltGrow account. Sign in instead.' })
   const adminMobile = configuredAdminMobile()
   try {
     const user = await User.create({
@@ -224,7 +224,7 @@ router.post('/email/send-verification', requireAuth, asyncRoute(async (req, res)
   const transporter = nodemailer.createTransport({ host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587), secure: String(process.env.SMTP_SECURE) === 'true', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } })
   const origin = process.env.CLIENT_ORIGIN || 'http://localhost:5173'
   const link = `${origin}/?verifyEmail=${encodeURIComponent(token)}`
-  await transporter.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to: email.data, subject: 'Verify your Arvo email', text: `Confirm your email address using this link: ${link}\nThis link expires in 30 minutes.` })
+  await transporter.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to: email.data, subject: 'Verify your VoltGrow email', text: `Confirm your email address using this link: ${link}\nThis link expires in 30 minutes.` })
   res.json({ ok: true, message: 'Verification link sent.' })
 }))
 
