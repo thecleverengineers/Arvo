@@ -1,15 +1,15 @@
 {
-  "name": "Arvo",
-  "short_name": "Arvo",
-  "description": "A considered way forward.",
+  "name": "VoltGrow",
+  "short_name": "VoltGrow",
+  "description": "Your VoltGrow investment and wallet experience.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#061d19",
-  "theme_color": "#102820",
+  "background_color": "#080909",
+  "theme_color": "#080909",
   "icons": [
     {
-      "src": "/arvo-icon.svg",
+      "src": "/voltgrow-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
