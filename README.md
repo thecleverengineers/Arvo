@@ -1,6 +1,6 @@
-# Arvo
+# VoltGrow
 
-Arvo is a mobile-first wealth platform starter. It includes a React/Vite client and an Express/MongoDB API for account, plan, wallet, referral and administrator workflows.
+VoltGrow is a mobile-first wealth platform starter. It includes a React/Vite client and an Express/MongoDB API for account, plan, wallet, referral and administrator workflows.
 
 ## Run locally
 
@@ -31,7 +31,7 @@ npm run dev
 - Member-to-admin support chat with automatic message refresh
 - Admin screens for users, plans, deposits, withdrawals, applications, payment instructions, ledger and audit review
 - Admin content manager for news, banners, work area, about, services, investors, partners, socials, menu items, logo and icon records
-- Published news on the dashboard and published logo/icon records in the app shell
+- Published news on the dashboard and the bundled official VoltGrow logo/icon in the app shell
 - Email verification through configured SMTP
 
 ## Integration status
@@ -55,7 +55,7 @@ The app has a basic operational MVP; live SMS, SMTP, MongoDB and payment account
 
 ## Premium themes and administrator publication
 
-Arvo includes five fully separated mobile visual themes:
+VoltGrow includes five fully separated mobile visual themes:
 **Emerald Luxe**, **Obsidian Gold**, **Ivory Champagne**,
 **Midnight Sapphire**, and **Burgundy Rose**.
 
@@ -123,3 +123,8 @@ app started, **not** every Fast2SMS or downstream database operation.
 A GitHub Actions verification workflow at
 `.github/workflows/verify.yml` checks the Vite production build and
 syntax of API source files on pushes to `main`.
+
+
+## Domain and brand
+
+VoltGrow's public website uses `https://www.voltgrow.pro` (with `voltgrow.pro` redirecting to www). The official supplied logo is embedded in `public/voltgrow-logo.svg`, while the cropped VG emblem is in `public/voltgrow-icon.svg`. The URL used for new referral links and email verification is the canonical domain. Vercel forwards `/api/*` to the legacy Render service through `vercel.json`, preserving backend service and cookie identifiers while presenting the VoltGrow brand. Set the Vercel frontend build variable `VITE_API_URL=/api` to use the same-domain reverse proxy. Do not modify existing JWT issuer/audience or cookie names without a deliberate session migration.
