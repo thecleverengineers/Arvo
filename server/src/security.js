@@ -52,7 +52,7 @@ export async function verifyMpin(stored, mpin) {
 }
 
 export function makeReferralCode() {
-  return `ARVO${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+  return `VOLT${crypto.randomBytes(4).toString('hex').toUpperCase()}`
 }
 
 export function safeUser(user, { includeAvatar = false } = {}) {
