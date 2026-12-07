@@ -1,0 +1,117 @@
+/* Official VoltGrow brand application — neutral black so the supplied ivory
+   lettering and champagne-gold VG emblem remain legible in every live theme. */
+.app-shell .topbar {
+  background: #08090a !important;
+  border-bottom: 1px solid rgba(224,188,118,.22) !important;
+  color: #f9f2e6;
+}
+.app-shell .topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding: 0;
+  min-width: 0;
+  background: transparent;
+}
+.app-shell .brand-image {
+  display: block;
+  width: clamp(122px, 13vw, 164px);
+  max-width: none;
+  max-height: 54px;
+  height: auto;
+  object-fit: contain;
+  object-position: left center;
+  flex-shrink: 0;
+}
+.app-shell .topbar :is(.icon-button,.avatar-button,.live-theme-label) { color:#f6ead5; }
+.app-shell .topbar .avatar-button {
+  background: #252423;
+  border: 1px solid #5e4c30;
+  font-weight: 700;
+}
+.app-shell .topbar .live-theme-chip {
+  border-color: rgba(244,214,162,.2);
+  background: rgba(238,197,115,.08);
+}
+.app-shell .topbar .live-theme-label { font-size: 10px; }
+.app-shell .topbar .notification-button i { background: #e6bd76; border-color: #08090a; }
+.app-shell .topbar .account-menu { background: var(--card); color: var(--text); }
+.app-shell .topbar .account-menu :is(.account-menu-item,.account-menu-heading) { color: var(--text); }
+.app-shell .topbar .secondary-button { color:#f4e7d0; border-color:rgba(244,214,162,.25);background:#17191a; }
+.app-shell .auth-card-brand {
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #08090a;
+  border: 1px solid rgba(220,179,113,.24);
+  border-radius: 16px;
+  padding: 12px 18px;
+  margin: 0 0 20px;
+}
+.app-shell .auth-brand-logo {
+  display: block;
+  width: min(200px, 78%);
+  height: auto;
+  aspect-ratio: 3 / 1;
+  object-fit: contain;
+}
+.app-shell .loading-logo {
+  object-fit: contain;
+  width: 55%;
+  height: 55%;
+}
+.app-shell .signed-panel-top { display: flex; align-items: center; gap: 12px; }
+.app-shell .signed-hero-logo {
+  width: min(158px, 48%);
+  height: auto;
+  max-height: 65px;
+  object-fit: contain;
+  padding: 6px 9px;
+  background: #08090a;
+  border: 1px solid rgba(220,179,113,.2);
+  border-radius: 13px;
+}
+.app-shell .install-brand-symbol {
+  display: block;
+  width: 55px;
+  height: 55px;
+  border-radius: 13px;
+  padding: 6px;
+  background: #111113;
+  border: 1px solid rgba(220,179,113,.24);
+}
+.app-shell .studio-phone-brand { justify-content: center; }
+.app-shell .studio-phone-official-logo {
+  width: 98px;
+  height: 33px;
+  object-fit: contain;
+  background: #08090a;
+  border-radius: 7px;
+  padding: 4px 6px;
+}
+.app-shell .admin-sidebar-brand { gap: 10px; }
+.app-shell .voltgrow-admin-symbol {
+  width: 46px;
+  height: 46px;
+  padding: 6px;
+  object-fit: contain;
+  background: #08090a;
+  border: 1px solid #ad8d58;
+  border-radius: 12px;
+  flex: 0 0 auto;
+}
+.app-shell .admin-sidebar-brand strong {
+  font-size: 15px;
+  letter-spacing: .05em;
+}
+@media (max-width: 760px) {
+  .app-shell .brand-image { width: 128px; max-height: 50px; }
+  .app-shell .topbar { padding: 0 14px; }
+  .app-shell .auth-brand-logo { max-width: 172px; }
+  .app-shell .signed-hero-logo { max-width: 133px; }
+}
+@media (max-width: 355px) {
+  .app-shell .brand-image { width: 112px; }
+  .app-shell .topbar-right { gap: 3px; }
+}
