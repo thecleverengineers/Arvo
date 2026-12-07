@@ -31,7 +31,7 @@ app.use((_req, res) => res.status(404).json({ error: 'Route not found.' }))
 app.use((error, _req, res, _next) => {
   if (error?.code === 'OTP_PROVIDER_NOT_CONFIGURED') {
     console.error('[arvo-api]', error.message)
-    return res.status(503).json({ error: 'SMS verification is unavailable right now. Please contact Arvo support.' })
+    return res.status(503).json({ error: 'SMS verification is unavailable right now. Please contact VoltGrow support.' })
   }
   if (error?.code === 11000) return res.status(409).json({ error: 'That value is already in use.' })
   if (error?.name === 'ValidationError') return res.status(400).json({ error: 'Please check the submitted information.' })
@@ -48,8 +48,13 @@ async function start() {
   await Wallet.updateMany({ currency: { $ne: 'INR' } }, { $set: { currency: 'INR' } })
   await PlatformSettings.updateOne({ key: 'main' }, { $setOnInsert: { languages: ['en'], themeIds: ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'], activeTheme: 'emerald', paymentMethods: [] } }, { upsert: true })
   const welcomePopup = await ContentItem.exists({ type: 'announcement_popup', language: 'en' })
-  if (!welcomePopup) await ContentItem.create({ type: 'announcement_popup', title: 'Welcome to Arvo', slug: 'arvo-welcome', body: 'Explore your Arvo account, discover available plans and check back here for the latest updates.', imageUrl: '', language: 'en', sortOrder: 0, isPublished: true, metadata: { eyebrow: 'ARVO · LATEST NEWS', buttonLabel: 'Join Telegram Channel', url: '' } })
-  app.listen(port, () => console.log(`Arvo API listening on port ${port}`))
+  if (!welcomePopup) await ContentItem.create({ type: 'announcement_popup', title: 'Welcome to VoltGrow', slug: 'arvo-welcome', body: 'Explore your VoltGrow account, discover available plans and check back here for the latest updates.', imageUrl: '', language: 'en', sortOrder: 0, isPublished: true, metadata: { eyebrow: 'VOLTGROW · LATEST NEWS', buttonLabel: 'Join Telegram Channel', url: '' } })
+  // Rebrand the original system-generated welcome message without overwriting custom CMS content.
+  await ContentItem.updateOne(
+    { type: 'announcement_popup', slug: 'arvo-welcome', title: 'Welcome to Arvo' },
+    { $set: { title: 'Welcome to VoltGrow', body: 'Explore your VoltGrow account, plans and latest updates.', 'metadata.eyebrow': 'VOLTGROW · LATEST NEWS' } },
+  )
+  app.listen(port, () => console.log(`VoltGrow API listening on port ${port}`))
 }
 
 start().catch((error) => {
