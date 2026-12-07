@@ -95,7 +95,7 @@ function App() {
   const [news, setNews] = useState([])
   const [banners, setBanners] = useState([])
   const [homePopup, setHomePopup] = useState(null)
-  const [brandLogo, setBrandLogo] = useState('/voltgrow-logo.webp')
+  const [brandLogo, setBrandLogo] = useState('/voltgrow-logo.svg')
   const [brandIcon, setBrandIcon] = useState('/voltgrow-icon.svg')
   const [activePlan, setActivePlan] = useState(null)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
@@ -378,7 +378,7 @@ function EmptyState({ title, description, action }) { return <div className="emp
 function StatusPill({ status }) { const label = status?.replaceAll('_', ' ') || 'pending'; return <span className={`status-pill state-${label.replaceAll(' ', '-')}`}>{label}</span> }
 
 function SignedOutPage({ plans, onSignIn, onSignUp, onBrowse, onOpenPlan }) {
-  return <div className="signed-out-page"><section className="signed-out-copy"><span className="eyebrow">WEALTH, THOUGHTFULLY</span><h1>A clearer view of your financial journey<span className="greeting-dot">.</span></h1><p>Explore available plans, manage requests and keep your account details in one considered place.</p><div className="signed-out-actions"><button className="primary-button" onClick={onSignUp}>Create your VoltGrow account <Icon name="chevron" size={17}/></button><button className="text-button" onClick={onBrowse}>Explore plans</button><button className="text-button" onClick={onSignIn}>Already a member? Sign in</button></div><div className="trust-note"><Icon name="lock" size={16}/> Secure access with mobile verification</div></section><aside className="signed-out-panel"><div className="signed-panel-top"><span className="brand-mark">A</span><span className="eyebrow">VOLTGROW ACCOUNT</span></div><div className="signed-panel-orbit"><span/><span/><strong>A</strong></div><div className="signed-panel-foot"><span>Personal dashboard</span><span>Plans · Wallet · Referrals</span></div></aside><section className="public-plans-preview"><div className="section-heading"><div><span className="eyebrow">EXPLORE VOLTGROW</span><h2>Available investment plans</h2></div><button className="inline-link" onClick={onBrowse}>View plans <Icon name="chevron" size={15}/></button></div>{plans.length ? <PlanCatalog plans={plans} onOpenPlan={onOpenPlan}/> : <p className="muted-line">Plans will appear here when published by the administrator.</p>}</section></div>
+  return <div className="signed-out-page"><section className="signed-out-copy"><span className="eyebrow">WEALTH, THOUGHTFULLY</span><h1>A clearer view of your financial journey<span className="greeting-dot">.</span></h1><p>Explore available plans, manage requests and keep your account details in one considered place.</p><div className="signed-out-actions"><button className="primary-button" onClick={onSignUp}>Create your VoltGrow account <Icon name="chevron" size={17}/></button><button className="text-button" onClick={onBrowse}>Explore plans</button><button className="text-button" onClick={onSignIn}>Already a member? Sign in</button></div><div className="trust-note"><Icon name="lock" size={16}/> Secure access with mobile verification</div></section><aside className="signed-out-panel"><div className="signed-panel-top"><img className="signed-hero-logo" src="/voltgrow-logo.svg" alt="VoltGrow"/><span className="eyebrow">MY ACCOUNT</span></div><div className="signed-panel-orbit"><span/><span/><strong>A</strong></div><div className="signed-panel-foot"><span>Personal dashboard</span><span>Plans · Wallet · Referrals</span></div></aside><section className="public-plans-preview"><div className="section-heading"><div><span className="eyebrow">EXPLORE VOLTGROW</span><h2>Available investment plans</h2></div><button className="inline-link" onClick={onBrowse}>View plans <Icon name="chevron" size={15}/></button></div>{plans.length ? <PlanCatalog plans={plans} onOpenPlan={onOpenPlan}/> : <p className="muted-line">Plans will appear here when published by the administrator.</p>}</section></div>
 }
 
 async function compressPlanImage(file, maxLength = 600000) {
@@ -890,7 +890,7 @@ function AboutPage({ items }) {
 
 function InstallPage({ installPrompt, onInstall }) {
   const standalone=window.matchMedia?.('(display-mode: standalone)').matches||window.navigator.standalone
-  return <><PageHeading eyebrow="VOLTGROW ON YOUR DEVICE" title="Install VoltGrow" subtitle="Open your account from a home screen shortcut on your phone."/><section className="install-card"><span className="install-icon"><span className="brand-mark">A</span></span><div><span className="eyebrow">VOLTGROW WEB APP</span><h2>{standalone?'VoltGrow is installed':'A faster way back to VoltGrow'}</h2><p>{standalone?'You are using the installed VoltGrow app.':'Keep the live VoltGrow experience one tap away.'}</p></div>{installPrompt&&<button className="primary-button" onClick={onInstall}><Icon name="arrowDown" size={17}/> Install VoltGrow</button>}</section>{!installPrompt&&!standalone&&<section className="install-help"><h2>Add VoltGrow to your home screen</h2><ol><li>Open the browser menu on this page.</li><li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li><li>Confirm the shortcut when your browser asks.</li></ol><p>Some browsers show installation after the site has loaded securely.</p></section>}</>
+  return <><PageHeading eyebrow="VOLTGROW ON YOUR DEVICE" title="Install VoltGrow" subtitle="Open your account from a home screen shortcut on your phone."/><section className="install-card"><span className="install-icon"><img className="install-brand-symbol" src="/voltgrow-icon.svg" alt="VoltGrow"/></span><div><span className="eyebrow">VOLTGROW WEB APP</span><h2>{standalone?'VoltGrow is installed':'A faster way back to VoltGrow'}</h2><p>{standalone?'You are using the installed VoltGrow app.':'Keep the live VoltGrow experience one tap away.'}</p></div>{installPrompt&&<button className="primary-button" onClick={onInstall}><Icon name="arrowDown" size={17}/> Install VoltGrow</button>}</section>{!installPrompt&&!standalone&&<section className="install-help"><h2>Add VoltGrow to your home screen</h2><ol><li>Open the browser menu on this page.</li><li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li><li>Confirm the shortcut when your browser asks.</li></ol><p>Some browsers show installation after the site has loaded securely.</p></section>}</>
 }
 
 function MessagesPage({ onOpenSupport }) {
@@ -935,7 +935,7 @@ function ThemeStudio({ activeTheme, draftTheme, onSelect, onPublish, busy }) {
           <button type="button" disabled={!isFree} onClick={() => isFree && onSelect(item.id)} aria-pressed={isFree ? isSelected : undefined} aria-label={isFree ? 'Preview ' + item.name : item.name + ' requires developer activation'} className={'studio-theme-card ' + (isSelected ? 'is-selected' : '') + (!isFree ? ' is-locked' : '')}>
             <span className="studio-mini-phone" data-preview-theme={item.id}>
               <span className="studio-phone-top"><span>9:41</span><span>●●●</span></span>
-              <span className="studio-phone-brand"><img className="studio-phone-official-logo" src="/voltgrow-logo.webp" alt="VoltGrow"/></span>
+              <span className="studio-phone-brand"><img className="studio-phone-official-logo" src="/voltgrow-logo.svg" alt="VoltGrow"/></span>
               <span className="studio-phone-greeting">Welcome back</span>
               <span className="studio-phone-balance"><small>Your portfolio</small><strong>₹1,25,430.00</strong><em>PORTFOLIO OVERVIEW</em><span className="studio-phone-chart"/></span>
               <span className="studio-phone-tiles"><i/><i/><i/></span>
@@ -1109,7 +1109,7 @@ function AuthPage({ mode = 'Login', onNavigate, onSignedIn, notify }) {
 
   return <section className="auth-page" aria-labelledby="auth-title">
     <div className="auth-card">
-      <div className="auth-card-brand"><img className="auth-brand-logo" src="/voltgrow-logo.webp" alt="VoltGrow"/></div>
+      <div className="auth-card-brand"><img className="auth-brand-logo" src="/voltgrow-logo.svg" alt="VoltGrow"/></div>
       <span className="eyebrow">{isRegister ? 'WELCOME TO VOLTGROW' : isReset ? 'ACCOUNT RECOVERY' : 'WELCOME BACK'}</span>
       <h1 id="auth-title">{heading}</h1>
       <p className="auth-intro">{description}</p>
