@@ -244,7 +244,7 @@ router.post('/transfers', requireAuth, asyncRoute(async (req, res) => {
   if (!amountPaise) return res.status(400).json(amountError)
   const note = String(req.body?.note || '').trim().slice(0, 160)
   const recipient = await User.findOne({ mobile: recipientMobile, status: 'active' })
-  if (!recipient) return res.status(404).json({ error: 'No active Arvo account was found for that mobile number.' })
+  if (!recipient) return res.status(404).json({ error: 'No active VoltGrow account was found for that mobile number.' })
   if (recipient._id.equals(req.user._id)) return res.status(400).json({ error: 'You cannot transfer funds to your own account.' })
   const transfer = await withTransaction(async (session) => {
     const priorInTransaction = await Transfer.findOne({ fromUserId: req.user._id, requestKey }).session(session)
@@ -489,7 +489,7 @@ router.get('/team/levels/:level/members', requireAuth, asyncRoute(async (req, re
       const purchases = purchasesByUser.get(id)
       return {
         id,
-        name: member.name || 'Arvo member',
+        name: member.name || 'VoltGrow member',
         phone: member.mobile,
         joinedAt: member.createdAt,
         investor: Number(wallet?.investedPaise || 0) > 0,
