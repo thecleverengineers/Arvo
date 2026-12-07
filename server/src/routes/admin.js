@@ -428,7 +428,7 @@ router.patch('/theme', asyncRoute(async (req, res) => {
   const parsed = z.object({
     activeTheme: z.enum(['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy']),
   }).strict().safeParse(req.body)
-  if (!parsed.success) return res.status(400).json({ error: 'Select a valid Arvo theme.' })
+  if (!parsed.success) return res.status(400).json({ error: 'Select a valid VoltGrow theme.' })
 
   const previous = await PlatformSettings.findOne({ key: 'main' }).lean()
   const paidThemes = new Set(['obsidian', 'sapphire', 'burgundy'])
