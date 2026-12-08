@@ -333,8 +333,10 @@ function App() {
   }
 
   async function logout(reason = 'manual') {
+    // Event handlers can pass a click event; only explicit string reasons are accepted.
+    const cause = typeof reason === 'string' ? reason : 'manual'
     // Hide sensitive account screens immediately, even when the network is offline.
-    finishSignOut(reason)
+    finishSignOut(cause)
     try { await api('/auth/logout', { method: 'POST' }) } catch { /* Local sign-out already completed. */ }
   }
 
