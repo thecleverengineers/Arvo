@@ -10,11 +10,11 @@ function getJwtSecret() {
 }
 
 export function signSession(user) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role }, getJwtSecret(), { expiresIn: '30d', issuer: 'arvo-api', audience: 'arvo-app' })
+  return jwt.sign({ sub: user._id.toString(), role: user.role }, getJwtSecret(), { expiresIn: '30m', issuer: 'arvo-api', audience: 'arvo-app' })
 }
 
 export function verifySession(token) {
-  return jwt.verify(token, getJwtSecret(), { issuer: 'arvo-api', audience: 'arvo-app' })
+  return jwt.verify(token, getJwtSecret(), { maxAge: '30m', issuer: 'arvo-api', audience: 'arvo-app' })
 }
 
 export function hashToken(value) {
