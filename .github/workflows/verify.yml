@@ -25,6 +25,8 @@ jobs:
         run: npm run build
       - name: Install API
         run: npm --prefix server ci
+      - name: Run session security tests
+        run: npm --prefix server test
       - name: Check API source syntax
         run: |
           find server/src -name '*.js' -print0 | xargs -0 -n1 node --check
