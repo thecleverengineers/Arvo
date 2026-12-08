@@ -125,6 +125,12 @@ A GitHub Actions verification workflow at
 syntax of API source files on pushes to `main`.
 
 
+## Automatic inactivity sign-out
+
+Members and administrators are automatically signed out after **30 minutes of no user interaction**. Keyboard, pointer, touch and wheel activity renew a rolling 30-minute session via `POST /api/auth/activity` (throttled in the browser). The server issues cookies/JWTs that expire after 30 minutes; background data refresh and polling never renew them. Inactive or backgrounded tabs are checked when resumed, while a shared browser-storage timestamp lets activity in another open tab count. Signing out in one tab signs out other tabs. After idle expiry, the user is returned to sign-in with an explanatory message.
+
+Existing 30-day JWTs older than 30 minutes are rejected after this change. This is intentional to enforce the new security policy.
+
 ## Domain and brand
 
 VoltGrow's public website uses `https://www.voltgrow.pro` (with `voltgrow.pro` redirecting to www). The official supplied logo is embedded in `public/voltgrow-logo.svg`, while the cropped VG emblem is in `public/voltgrow-icon.svg`. The URL used for new referral links and email verification is the canonical domain. Vercel forwards `/api/*` to the legacy Render service through `vercel.json`, preserving backend service and cookie identifiers while presenting the VoltGrow brand. Set the Vercel frontend build variable `VITE_API_URL=/api` to use the same-domain reverse proxy. Do not modify existing JWT issuer/audience or cookie names without a deliberate session migration.
