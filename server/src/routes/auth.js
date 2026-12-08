@@ -207,6 +207,13 @@ router.post('/password/reset', sendLimiter, asyncRoute(async (req, res) => {
   res.json({ ok: true, user: safeUser(user, { includeAvatar: true }) })
 }))
 
+// Only explicit user activity calls this route; background data polling must not renew sessions.
+router.post('/activity', requireAuth, asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.cookie('arvo_session', signSession(req.user), cookieOptions())
+  res.json({ ok: true, idleTimeoutSeconds: 30 * 60 })
+}))
+
 router.post('/logout', (_req, res) => { res.clearCookie('arvo_session', cookieOptions()); res.json({ ok: true }) })
 router.get('/me', requireAuth, asyncRoute(async (req, res) => res.json({ user: safeUser(req.user, { includeAvatar: true }) })))
 
