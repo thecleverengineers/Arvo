@@ -9,6 +9,11 @@ const themes = [
   { id: 'burgundy', name: 'Burgundy Rose', colors: ['#552c3a', '#d8a39e'] },
 ]
 
+// User inactivity, not background network traffic, controls session renewal.
+const INACTIVITY_LIMIT_MS = 30 * 60 * 1000
+const SESSION_LOGOUT_KEY = 'voltgrow:session-logout'
+const sessionActivityKey = (userId) => `voltgrow:session-activity:${userId}`
+
 const iconPaths = {
   home: <><path d="m3 10 9-7 9 7"/><path d="M5 9v11h14V9M9 20v-6h6v6"/></>,
   layers: <><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>,
@@ -102,6 +107,8 @@ function App() {
   const [action, setAction] = useState(null)
   const [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true)
+  const signedOutRef = useRef(false)
+  const activityRequestRef = useRef(null)
 
   const notify = (message) => {
     setToast(message)
@@ -143,6 +150,78 @@ function App() {
   }, [])
 
   useEffect(() => { if (user) loadAccountData(); else { setWallet(null); setReferrals(null) } }, [user?.id])
+
+  // Listen for real activity for both members and admins, including other open tabs.
+  useEffect(() => {
+    if (!user?.id) return undefined
+    signedOutRef.current = false
+    const activityKey = sessionActivityKey(user.id)
+    if (!Number(localStorage.getItem(activityKey))) {
+      // Server /auth/me has already established that this restored JWT is valid.
+      localStorage.setItem(activityKey, String(Date.now()))
+    }
+
+    let lastRenewal = 0
+    function checkInactivity() {
+      if (signedOutRef.current) return true
+      const lastActivity = Number(localStorage.getItem(activityKey))
+      if (!lastActivity || lastActivity > Date.now() + 60_000 || Date.now() - lastActivity >= INACTIVITY_LIMIT_MS) {
+        void logout('inactivity')
+        return true
+      }
+      return false
+    }
+
+    function onUserActivity(event) {
+      if (document.visibilityState === 'hidden' || (event.type === 'keydown' && event.repeat)) return
+      if (checkInactivity()) return
+      const now = Date.now()
+      localStorage.setItem(activityKey, String(now))
+      // Polling and background tab updates never renew the authenticated session.
+      if (now - lastRenewal < 10_000 || activityRequestRef.current) return
+      lastRenewal = now
+      const controller = new AbortController()
+      activityRequestRef.current = controller
+      api('/auth/activity', { method: 'POST', signal: controller.signal })
+        .catch((error) => { if (error.status === 401) void logout('expired') })
+        .finally(() => { if (activityRequestRef.current === controller) activityRequestRef.current = null })
+    }
+
+    function onStorage(event) {
+      if (event.key !== SESSION_LOGOUT_KEY || !event.newValue) return
+      try {
+        const { userId } = JSON.parse(event.newValue)
+        if (userId === user.id) finishSignOut('other', false)
+      } catch { /* Ignore unrelated or malformed storage events. */ }
+    }
+
+    function onVisibility() {
+      if (document.visibilityState === 'visible') checkInactivity()
+    }
+
+    function onSessionExpired() { void logout('expired') }
+    const timer = window.setInterval(checkInactivity, 2000)
+    window.addEventListener('pointerdown', onUserActivity, { passive: true })
+    window.addEventListener('keydown', onUserActivity)
+    window.addEventListener('touchstart', onUserActivity, { passive: true })
+    window.addEventListener('wheel', onUserActivity, { passive: true })
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('voltgrow:session-expired', onSessionExpired)
+    window.addEventListener('focus', checkInactivity)
+    document.addEventListener('visibilitychange', onVisibility)
+    checkInactivity()
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pointerdown', onUserActivity)
+      window.removeEventListener('keydown', onUserActivity)
+      window.removeEventListener('touchstart', onUserActivity)
+      window.removeEventListener('wheel', onUserActivity)
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('voltgrow:session-expired', onSessionExpired)
+      window.removeEventListener('focus', checkInactivity)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [user?.id])
   useEffect(() => { api('/content/about?language=' + encodeURIComponent(language)).then((result) => setAbout(result.items || [])).catch(() => {}) }, [language])
   useEffect(() => {
     const captureInstallPrompt = (event) => { event.preventDefault(); setInstallPrompt(event) }
@@ -226,9 +305,44 @@ function App() {
     const destinations = { profile: 'Profile', settings: 'Settings', income: 'Income', team: 'Team', share: 'Referrals', bonuses: 'Bonuses', messages: 'Messages', about: 'About', install: 'Install' }
     navigate(destinations[item] || 'Profile')
   }
-  const logout = async () => {
-    try { await api('/auth/logout', { method: 'POST' }) } catch { /* Local session still clears. */ }
-    setAccountMenuOpen(false); setUser(null); setWallet(null); setReferrals(null); setTeam(null); setIncome(null); setRewards(null); setPage('Home'); notify('Signed out')
+  function finishSignOut(reason = 'manual', broadcast = true) {
+    if (signedOutRef.current) return
+    signedOutRef.current = true
+    activityRequestRef.current?.abort()
+    activityRequestRef.current = null
+    if (broadcast && user?.id) {
+      localStorage.setItem(SESSION_LOGOUT_KEY, JSON.stringify({ userId: user.id, at: Date.now() }))
+    }
+    setAccountMenuOpen(false)
+    setUser(null)
+    setWallet(null)
+    setReferrals(null)
+    setTeam(null)
+    setIncome(null)
+    setRewards(null)
+    setAction(null)
+    setActivePlan(null)
+    navigate(reason === 'manual' ? 'Home' : 'Login')
+    notify(reason === 'inactivity'
+      ? 'You were signed out after 30 minutes of inactivity. Please sign in again.'
+      : reason === 'expired'
+        ? 'Your session expired. Please sign in again.'
+        : reason === 'other'
+          ? 'You have signed out in another tab.'
+          : 'Signed out')
+  }
+
+  async function logout(reason = 'manual') {
+    // Hide sensitive account screens immediately, even when the network is offline.
+    finishSignOut(reason)
+    try { await api('/auth/logout', { method: 'POST' }) } catch { /* Local sign-out already completed. */ }
+  }
+
+  function handleSignedIn(nextUser) {
+    signedOutRef.current = false
+    localStorage.setItem(sessionActivityKey(nextUser.id), String(Date.now()))
+    setUser(nextUser)
+    navigate('Home')
   }
 
   async function claimReward(kind) {
@@ -330,7 +444,7 @@ function App() {
 
     <main className="main-content">
       {loading ? <div className="loading-state" role="status" aria-label="Loading VoltGrow"><div className="loading-spinner" aria-hidden="true"><img className="loading-logo" src={brandIcon || '/voltgrow-icon.svg'} alt="" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = '/voltgrow-icon.svg' }}/></div><span>Preparing your VoltGrow experience…</span></div> : !user ? <>
-        {['Login', 'Register', 'PasswordReset'].includes(page) ? <AuthPage mode={page} onNavigate={navigate} onSignedIn={(nextUser) => { setUser(nextUser); navigate('Home') }} notify={notify}/> : <>
+        {['Login', 'Register', 'PasswordReset'].includes(page) ? <AuthPage mode={page} onNavigate={navigate} onSignedIn={handleSignedIn} notify={notify}/> : <>
           {page === 'Plans' && !activePlan && <PlansPage plans={plans} wallet={wallet} onOpenPlan={openPlan}/>}
           {page !== 'Plans' && <SignedOutPage plans={plans} onSignIn={() => navigate('Login')} onSignUp={() => navigate('Register')} onBrowse={() => navigate('Plans')} onOpenPlan={openPlan}/>}
           {activePlan && <PlanDetail plan={activePlan} wallet={wallet} onBack={() => setActivePlan(null)} signedOut onSignIn={() => navigate('Login')}/>}
