@@ -26,7 +26,7 @@ export function requireAdmin(req, res, next) {
 }
 
 export function cookieOptions() {
-  return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'strict', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 }
+  return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'strict', path: '/', maxAge: 30 * 60 * 1000 }
 }
 
 export function originGuard(req, res, next) {
