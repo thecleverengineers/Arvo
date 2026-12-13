@@ -4,6 +4,7 @@ import App from './App.jsx'
 import './styles.css'
 import './premium.css'
 import './voltgrow.css'
+import './gogopay.css'
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
