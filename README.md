@@ -134,3 +134,47 @@ Existing 30-day JWTs older than 30 minutes are rejected after this change. This 
 ## Domain and brand
 
 VoltGrow's public website uses `https://www.voltgrow.pro` (with `voltgrow.pro` redirecting to www). The official supplied logo is embedded in `public/voltgrow-logo.svg`, while the cropped VG emblem is in `public/voltgrow-icon.svg`. The URL used for new referral links and email verification is the canonical domain. Vercel forwards `/api/*` to the legacy Render service through `vercel.json`, preserving backend service and cookie identifiers while presenting the VoltGrow brand. Set the Vercel frontend build variable `VITE_API_URL=/api` to use the same-domain reverse proxy. Do not modify existing JWT issuer/audience or cookie names without a deliberate session migration.
+
+## GoGoPay — preparation and current status
+
+Merchant information provided:
+- Merchant ID: `T814321724353187`
+- Provider API origin: `https://v202509.gogopay.live`
+- Private ShowDoc API specification: `https://www.showdoc.com.cn/jltech`
+
+The password-protected documentation project index is accessible. It lists
+signing, pay-in order creation, payment callback and payment status query.
+However, the full contents of those pages could not be reliably retrieved.
+The merchant signing key and exact endpoint requirements are also missing.
+
+**GoGoPay is intentionally NOT yet active for payments.** This prevents
+unverified checkout creation, unauthenticated callback credit, false success
+after browser redirects, or accepting unverified transaction references.
+
+The backend integration boundary lives in `server/src/gogopay.js`.
+Its account-independent provider readiness is exposed through
+`GET /api/payment-gateways/gogopay` (requires login), while attempts to
+create a checkout via `POST /api/payment-gateways/gogopay/checkout`
+return HTTP 503 until the complete verified adapter is implemented.
+The `gogopay` method key cannot be used for manual deposit submissions
+or created through administrator payment-method settings.
+
+Render server-only configuration:
+
+```env
+GOGOPAY_MERCHANT_ID=T814321724353187
+GOGOPAY_API_BASE=https://v202509.gogopay.live
+```
+
+The administrator can see provider configuration readiness in
+**Admin → Settings**. Users can see the gateway's unavailability
+within the deposit modal; existing manual deposit options are unchanged.
+
+To enable verified online payments, obtain complete copies of the provider's
+signing, pay-in creation, callback and query documentation and provide the
+merchant signing secret through a secure server-side secret store, not chat
+or frontend code. Confirm INR support, order amount units, callback
+acknowledgement, and test account details. Then implement signature checking,
+order idempotency, amount/currency matching, atomic one-time wallet credits,
+independent reconciliation and negative/security testing before activation.
+Automatic withdrawal/payout integration is not included.
