@@ -7,6 +7,7 @@ import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '..
 import { hashMpin, safeUser, verifyMpin } from '../security.js'
 import { isDemoAuth, sendOtp, verifyOtp } from '../fast2sms.js'
 import { queueReferralRewards, queueWelcomeReward, referralCommissionLevels } from '../rewards.js'
+import { gogopayConfiguration, isReservedGatewayMethod } from '../gogopay.js'
 
 const router = Router()
 const mobileSchema = z.string().regex(/^\d{10}$/)
@@ -64,12 +65,25 @@ router.get('/settings', asyncRoute(async (_req, res) => {
   const settings = await PlatformSettings.findOne({ key: 'main' }).lean()
   res.set('Cache-Control', 'no-store')
   res.json({
-    paymentMethods: (settings?.paymentMethods || []).filter((method) => method.active).map(({ key, label, instructions }) => ({ key, label, instructions })),
+    paymentMethods: (settings?.paymentMethods || []).filter((method) => method.active && !isReservedGatewayMethod(method.key)).map(({ key, label, instructions }) => ({ key, label, instructions })),
+    onlineGateway: gogopayConfiguration(),
     languages: settings?.languages?.length ? settings.languages : ['en'],
     themes: settings?.themeIds?.length ? settings.themeIds : ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'],
     activeTheme: ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'].includes(settings?.activeTheme) ? settings.activeTheme : 'emerald',
   })
 }))
+
+// Display only non-sensitive gateway availability; never expose provider credentials.
+router.get('/payment-gateways/gogopay', requireAuth, asyncRoute(async (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.json({ gateway: gogopayConfiguration() })
+}))
+
+// Fail closed until the exact provider signing and payment verification contract is implemented.
+router.post('/payment-gateways/gogopay/checkout', requireAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  return res.status(503).json({ error: 'GoGoPay online payments are awaiting provider verification. No payment was created and no wallet funds were credited.' })
+})
 
 router.get('/plans', asyncRoute(async (_req, res) => {
   const plans = await InvestmentPlan.find({ isActive: true }).sort({ createdAt: 1 }).lean()
@@ -187,6 +201,7 @@ router.post('/deposits', requireAuth, asyncRoute(async (req, res) => {
   const amountPaise = toPaise(req.body?.amount)
   if (!amountPaise) return res.status(400).json(amountError)
   const methodKey = String(req.body?.methodKey || '').trim().slice(0, 60)
+  if (isReservedGatewayMethod(methodKey)) return res.status(409).json({ error: 'GoGoPay must be processed by verified online checkout; manual payment references are not accepted.' })
   const paymentReference = String(req.body?.paymentReference || '').trim().slice(0, 120)
   if (!methodKey || paymentReference.length < 6) return res.status(400).json({ error: 'Choose a deposit method and enter its payment reference.' })
   const settings = await PlatformSettings.findOne({ key: 'main' }).lean()
