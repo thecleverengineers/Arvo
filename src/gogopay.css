@@ -1,0 +1,13 @@
+
+/* GoGoPay status: clearly non-interactive until verification completes. */
+.gateway-availability { margin:16px 0; padding:14px; border:1px solid var(--border); border-radius:15px; background:var(--card-soft); color:var(--text); }
+.gateway-availability-title { display:flex; gap:9px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+.gateway-availability-title strong {font-size:12px;letter-spacing:-.015em;}
+.gateway-availability-title span,.gogopay-disabled-status {font-size:10px;border-radius:99px;padding:5px 8px;border:1px solid var(--border);color:var(--accent-strong);background:var(--card);}
+.gateway-availability p {font-size:11px;line-height:1.55;color:var(--muted);margin:8px 0 0;}
+.gogopay-admin-panel {display:flex;flex-direction:column;gap:10px;padding:15px;border:1px solid var(--border);background:var(--card-soft);border-radius:14px;}
+.gogopay-admin-panel strong {font-size:15px;}
+.gogopay-admin-panel .gogopay-disabled-status {align-self:flex-start;}
+.gogopay-admin-panel p {font-size:12px;line-height:1.55;overflow-wrap:anywhere;margin:0;}
+.gogopay-admin-panel p span {display:block;margin-top:4px;}
+.gogopay-admin-panel a {display:inline-flex;align-items:center;gap:6px;color:var(--accent-strong);font-size:12px;font-weight:700;}
