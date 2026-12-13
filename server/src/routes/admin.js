@@ -144,7 +144,7 @@ router.patch('/deposits/:id/review', asyncRoute(async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message })
   const deposit = await withTransaction(async (session) => {
     const status = parsed.data.decision === 'accept' ? 'accepted' : 'rejected'
-    const record = await Deposit.findOneAndUpdate({ _id: req.params.id, status: 'pending' }, { $set: { status, reviewedBy: req.user._id, reviewedAt: new Date(), reviewNote: parsed.data.note } }, { new: true, session })
+    const record = await Deposit.findOneAndUpdate({ _id: req.params.id, status: 'pending', methodKey: { $ne: 'gogopay' } }, { $set: { status, reviewedBy: req.user._id, reviewedAt: new Date(), reviewNote: parsed.data.note } }, { new: true, session })
     if (!record) {
       const error = new Error('Deposit is not pending or no longer exists.')
       error.status = 409
