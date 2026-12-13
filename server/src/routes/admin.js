@@ -5,6 +5,7 @@ import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
 import { queueFirstDepositReferralReward, queueReferralRewards, queueWelcomeReward } from '../rewards.js'
+import { gogopayConfiguration, isReservedGatewayMethod } from '../gogopay.js'
 
 const router = Router()
 router.use(requireAuth, requireAdmin)
@@ -378,7 +379,7 @@ router.get('/settings', asyncRoute(async (_req, res) => {
   let settings = await PlatformSettings.findOne({ key: 'main' })
   if (!settings) settings = await PlatformSettings.create({ key: 'main', languages: ['en'], themeIds: ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'], activeTheme: 'emerald', paymentMethods: [] })
   const emailConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASSWORD)
-  res.json({ settings, integrations: { emailConfigured } })
+  res.json({ settings, integrations: { emailConfigured, gogopay: gogopayConfiguration({ forAdmin: true }) } })
 }))
 
 router.put('/settings', asyncRoute(async (req, res) => {
@@ -401,6 +402,9 @@ router.put('/settings', asyncRoute(async (req, res) => {
     }).default({}),
   }).safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message })
+  if (parsed.data.paymentMethods.some((method) => isReservedGatewayMethod(method.key))) {
+    return res.status(400).json({ error: 'GoGoPay is a reserved online gateway. It cannot be activated as a manual deposit method.' })
+  }
   const keys = parsed.data.paymentMethods.map((method) => method.key)
   if (new Set(keys).size !== keys.length) return res.status(400).json({ error: 'Payment method keys must be unique.' })
   const { rewards, ...settingsFields } = parsed.data
