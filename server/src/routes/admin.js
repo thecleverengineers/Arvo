@@ -1,11 +1,11 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { AuditLog, ContentItem, Deposit, InvestmentPlan, LedgerEntry, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, RewardClaim, SupportMessage, User, Wallet, Withdrawal } from '../models.js'
+import { AuditLog, ContentItem, Deposit, InvestmentPlan, LedgerEntry, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, RewardClaim, SupportMessage, User, Wallet, Withdrawal } from '../models.js'
 import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
 import { queueFirstDepositReferralReward, queueReferralRewards, queueWelcomeReward } from '../rewards.js'
-import { gogopayConfiguration, isReservedGatewayMethod } from '../gogopay.js'
+import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PROVIDER_PROTOCOL_VERIFIED } from '../gogopay.js'
 
 const router = Router()
 router.use(requireAuth, requireAdmin)
@@ -375,11 +375,103 @@ router.patch('/rewards/:id/review', asyncRoute(async (req, res) => {
   res.json({ claim })
 }))
 
+// All GoGoPay configuration endpoints are protected by the router-wide
+// requireAuth + requireAdmin guards. Secrets are never returned to the browser.
+async function readGateway() {
+  return GatewayConfiguration.findOne({ key: 'gogopay' }).select('+signingKeyEncrypted').lean()
+}
+function adminGatewayView(record) {
+  return gogopayConfiguration({ forAdmin: true, record, hasSigningKey: Boolean(record?.signingKeyEncrypted) })
+}
+
+router.get('/gogopay', asyncRoute(async (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const record = await readGateway()
+  res.json({ gateway: adminGatewayView(record) })
+}))
+
+router.put('/gogopay/config', asyncRoute(async (req, res) => {
+  const input = z.object({
+    merchantId: z.string().trim().regex(/^T\d{12,25}$/),
+    apiBase: z.string().trim().url().max(160),
+    channel: z.string().trim().max(80).default(''),
+    minAmount: z.coerce.number().int().min(1).max(10000000),
+    maxAmount: z.coerce.number().int().min(1).max(10000000),
+    signingSecret: z.string().max(2048).optional().default(''),
+  }).strict().safeParse(req.body)
+  if (!input.success) return res.status(400).json({ error: 'Check merchant ID, provider API, payment channel and amount limits.' })
+  const config = input.data
+  if (config.maxAmount < config.minAmount) return res.status(400).json({ error: 'Maximum amount must be at least the minimum amount.' })
+  validateGatewayOrigin(config.apiBase)
+  const values = {
+    merchantId: config.merchantId, apiBase: config.apiBase,
+    channel: config.channel, minAmount: config.minAmount, maxAmount: config.maxAmount,
+    requestedEnabled: false, lastConnectionTestOk: false,
+    lastConnectionTestAt: null, lastConnectionTestMessage: '',
+    updatedBy: req.user._id,
+  }
+  if (config.signingSecret) values.signingKeyEncrypted = encryptGatewaySecret(config.signingSecret)
+  const updated = await GatewayConfiguration.findOneAndUpdate(
+    { key: 'gogopay' },
+    { $set: values, $setOnInsert: { key: 'gogopay' } },
+    { new: true, upsert: true, runValidators: true },
+  )
+  await AuditLog.create({ actorId: req.user._id, action: 'gateway.config.updated', targetType: 'gatewayConfiguration',
+    targetId: updated._id, details: { provider: 'gogopay', channel: updated.channel, secretRotated: Boolean(config.signingSecret) } })
+  res.set('Cache-Control', 'no-store')
+  res.json({ gateway: adminGatewayView(await readGateway()), message: 'GoGoPay settings saved securely. Payments remain inactive until verification.' })
+}))
+
+router.post('/gogopay/check', asyncRoute(async (req, res) => {
+  const record = await readGateway()
+  if (!record) return res.status(409).json({ error: 'Save the GoGoPay merchant configuration first.' })
+  validateGatewayOrigin(record.apiBase)
+  const credentialStored = Boolean(record.signingKeyEncrypted)
+  let decryptable = false
+  if (credentialStored) {
+    try { decryptGatewaySecret(record.signingKeyEncrypted); decryptable = true } catch { /* Cannot safely use this credential */ }
+  }
+  // A GET to the fixed provider root confirms reachability only. It does NOT
+  // verify payment creation, signatures, supported channels or callbacks.
+  let reachable = false
+  try {
+    const response = await fetch('https://v202509.gogopay.live/', {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(6000),
+      headers: { Accept: 'text/plain' },
+    })
+    reachable = response.ok
+  } catch { reachable = false }
+  const message = reachable
+    ? 'Provider host reachable. Order signing and payment callbacks remain unverified.'
+    : 'Provider host did not respond. Check network access or try again.'
+  await GatewayConfiguration.updateOne({ _id: record._id },
+    { $set: { lastConnectionTestAt: new Date(), lastConnectionTestOk: reachable,
+      lastConnectionTestMessage: message } })
+  res.set('Cache-Control', 'no-store')
+  res.json({ ok: reachable, credentialStored, credentialDecryptable: decryptable,
+    protocolVerified: PROVIDER_PROTOCOL_VERIFIED, message,
+    gateway: adminGatewayView(await readGateway()) })
+}))
+
+router.patch('/gogopay/activation', asyncRoute(async (req, res) => {
+  const result = z.object({ enabled: z.boolean() }).strict().safeParse(req.body)
+  if (!result.success) return res.status(400).json({ error: 'An activation choice is required.' })
+  const record = await readGateway()
+  if (!record) return res.status(409).json({ error: 'Configure GoGoPay before activation.' })
+  if (result.data.enabled) {
+    return res.status(409).json({ error: 'Activation is locked: authenticated order creation, signed callbacks, status reconciliation and sandbox settlement have not been implemented and verified.' })
+  }
+  await GatewayConfiguration.updateOne({ _id: record._id }, { $set: { requestedEnabled: false, updatedBy: req.user._id } })
+  await AuditLog.create({ actorId: req.user._id, action: 'gateway.disabled', targetType: 'gatewayConfiguration',
+    targetId: record._id, details: { provider: 'gogopay' } })
+  res.json({ gateway: adminGatewayView(await readGateway()), message: 'GoGoPay payments are disabled.' })
+}))
+
 router.get('/settings', asyncRoute(async (_req, res) => {
   let settings = await PlatformSettings.findOne({ key: 'main' })
   if (!settings) settings = await PlatformSettings.create({ key: 'main', languages: ['en'], themeIds: ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'], activeTheme: 'emerald', paymentMethods: [] })
   const emailConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASSWORD)
-  res.json({ settings, integrations: { emailConfigured, gogopay: gogopayConfiguration({ forAdmin: true }) } })
+  res.json({ settings, integrations: { emailConfigured } })
 }))
 
 router.put('/settings', asyncRoute(async (req, res) => {
@@ -407,10 +499,10 @@ router.put('/settings', asyncRoute(async (req, res) => {
   }
   const keys = parsed.data.paymentMethods.map((method) => method.key)
   if (new Set(keys).size !== keys.length) return res.status(400).json({ error: 'Payment method keys must be unique.' })
-  const { rewards, ...settingsFields } = parsed.data
+  const { rewards, paymentMethods: _ignoredManualMethods, ...settingsFields } = parsed.data
   const requestedReferralLevels = rewards.referralLevels ?? [rewards.level1Pct, rewards.level2Pct, rewards.level3Pct].map((commissionPct) => ({ commissionPct }))
   const referralLevels = requestedReferralLevels.map((item, index) => ({ level: index + 1, commissionPct: item.commissionPct }))
-  const settings = await PlatformSettings.findOneAndUpdate({ key: 'main' }, { $set: { ...settingsFields, rewards: {
+  const settings = await PlatformSettings.findOneAndUpdate({ key: 'main' }, { $set: { ...settingsFields, paymentMethods: [], rewards: {
     enabled: rewards.enabled,
     welcomeBonusPaise: Math.round(rewards.welcomeBonus * 100),
     referralJoinBonusPaise: Math.round(rewards.joiningBonus * 100),
