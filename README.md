@@ -178,3 +178,38 @@ acknowledgement, and test account details. Then implement signature checking,
 order idempotency, amount/currency matching, atomic one-time wallet credits,
 independent reconciliation and negative/security testing before activation.
 Automatic withdrawal/payout integration is not included.
+
+
+### GoGoPay pay-in adapter progress (14 December 2026)
+
+The merchant-provided ShowDoc screenshots establish:
+
+- **Collection order creation:** `/payin/unifiedorder`. The documented fields
+  include `merchantid`, `out_trade_no`, `total_fee`, `notify_url`,
+  `reply_type`, `timestamp`, `customer_name`, `customer_mobile`,
+  `customer_email`, and `sign`. The illustrated success response has
+  `code: 0` and `data.url`, `data.real_fee`, `data.order_number`.
+- **Signature algorithm:** skip blank parameters and `sign`, trim outer spaces,
+  sort ASCII parameter names in ascending order, join `key=value` with `&`,
+  append `&key=<merchant-signing-secret>`, then compute lowercase MD5.
+- **Separate operations:** the ShowDoc `/payout/unifiedorder`,
+  `/payout/balance` and `payout_ing/payout_success/payout_fail` examples
+  refer to **payouts** and must not be reused for deposit crediting.
+
+`server/src/gogopay.js` now contains independently testable pure functions for
+signature canonicalization, signing, constant-time validation, signed **pay-in
+request preparation**, HTTPS response URL parsing, and explicit pay-in endpoint
+allowlisting. These functions do **not** contact the provider or credit money.
+
+An admin-only `POST /api/admin/gogopay/signature-check` runs a local
+round-trip and tamper-detection test using the encrypted merchant secret; it
+returns only pass/fail, never the raw key or signature. Admin → Payment Gateway
+shows this separately from the provider host connectivity check.
+
+**Still required before collecting payments:** full pay-in callback page
+(including success/failure status field values, POST encoding and signed
+parameter list), the pay-in order-query request/response specification,
+merchant-supplied live test or sandbox access, provider signature acceptance
+verification, safe one-time wallet settlement and dispute/reversal handling.
+No payout API is used for recharge. `PROVIDER_PROTOCOL_VERIFIED=false` and
+the checkout/activation endpoints intentionally remain closed.
