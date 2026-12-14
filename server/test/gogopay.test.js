@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   gogopayConfiguration, isReservedGatewayMethod, GOGOPAY_METHOD_KEY,
   validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret,
-  PROVIDER_PROTOCOL_VERIFIED,
+  PROVIDER_PROTOCOL_VERIFIED, assertVerifiedDepositEndpoint,
 } from '../src/gogopay.js'
 
 test('GoGoPay is the only reserved deposit method', () => {
@@ -49,4 +49,24 @@ test('disallow foreign API hosts, HTTP and arbitrary URLs to prevent SSRF', () =
   assert.throws(() => validateGatewayOrigin('http://v202509.gogopay.live'))
   assert.throws(() => validateGatewayOrigin('https://evil.example'))
   assert.throws(() => validateGatewayOrigin('https://v202509.gogopay.live.evil.example'))
+})
+
+test('a documented payout API cannot be selected as a customer deposit endpoint', () => {
+  assert.throws(() => assertVerifiedDepositEndpoint(
+    'https://v202509.gogopay.live/payout/unifiedorder',
+    ['/payout/unifiedorder'],
+  ), /Payout API endpoints cannot/)
+  assert.throws(() => assertVerifiedDepositEndpoint(
+    'https://v202509.gogopay.live/payout/balance',
+    ['/payout/balance'],
+  ), /Payout API endpoints cannot/)
+  assert.throws(() => assertVerifiedDepositEndpoint(
+    'https://v202509.gogopay.live/some-unverified-path',
+  ), /must be verified/)
+  // An endpoint is permitted only after its path is verified and explicitly
+  // allowlisted by the production provider adapter.
+  assert.equal(assertVerifiedDepositEndpoint(
+    'https://v202509.gogopay.live/provider-verified-example',
+    ['/provider-verified-example'],
+  ), 'https://v202509.gogopay.live/provider-verified-example')
 })
