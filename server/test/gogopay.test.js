@@ -5,6 +5,7 @@ import {
   validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret,
   PROVIDER_PROTOCOL_VERIFIED, assertVerifiedDepositEndpoint,
   canonicalGoGoPayFields, signGoGoPayFields, verifyGoGoPayFields, GOGOPAY_PAYIN_CREATE_PATH,
+  prepareGoGoPayPayinOrder, parseGoGoPayPayinOrderResponse,
 } from '../src/gogopay.js'
 
 test('GoGoPay is the only reserved deposit method', () => {
@@ -96,4 +97,43 @@ test('the documented pay-in creation path is never classified as a payout', () =
     'https://v202509.gogopay.live' + GOGOPAY_PAYIN_CREATE_PATH,
     [GOGOPAY_PAYIN_CREATE_PATH],
   ), 'https://v202509.gogopay.live/payin/unifiedorder')
+})
+
+test('builds properly signed pay-in order payload with two-decimal INR total', () => {
+  const order = prepareGoGoPayPayinOrder({
+    merchantId: 'T814321724353187', merchantOrderNumber: 'VOLTTEST123',
+    amountPaise: 12995, customerName:' Alice Smith ',
+    customerMobile:'9999999999', customerEmail:'alice@example.test',
+    timestamp:'1765690000', signingSecret:'unit-test-key',
+  })
+  assert.equal(order.total_fee, '129.95')
+  assert.equal(order.customer_name, 'AliceSmith')
+  assert.equal(order.reply_type, 'URL')
+  assert.equal(order.notify_url, 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook')
+  assert.equal(order.sign.length, 32)
+  assert.equal(verifyGoGoPayFields(order, 'unit-test-key'), true)
+  assert.equal(verifyGoGoPayFields({ ...order, total_fee:'999.95' }, 'unit-test-key'), false)
+  assert.equal(Object.hasOwn(order,'signingSecret'),false)
+})
+
+test('pay-in order builder rejects invalid amount, forged callback URL, and non-English names', () => {
+  const base = {
+    merchantId:'T814321724353187', merchantOrderNumber:'VOLTTEST123',
+    amountPaise:1000, customerName:'Alice',customerMobile:'9999999999',
+    customerEmail:'alice@example.test', timestamp:'1765690000',signingSecret:'test-secret',
+  }
+  assert.throws(()=> prepareGoGoPayPayinOrder({...base, amountPaise:10.5}), /amount/)
+  assert.throws(()=> prepareGoGoPayPayinOrder({...base, notifyUrl:'https://evil.example'}), /Callback URL/)
+  assert.throws(()=> prepareGoGoPayPayinOrder({...base, customerName:'山田太郎'}), /English-letter/)
+})
+
+test('provider order response parser accepts HTTPS checkout but does not conflate an order with payment success', () => {
+  const reply = parseGoGoPayPayinOrderResponse({
+    code:0, message:'success', data:{url:'https://cashier.example/payment/1',real_fee:'100.00',order_number:'provider1'},
+  })
+  assert.equal(reply.checkoutUrl,'https://cashier.example/payment/1')
+  assert.equal(reply.providerAmount,'100.00')
+  assert.equal(Object.hasOwn(reply,'paid'), false)
+  assert.throws(()=>parseGoGoPayPayinOrderResponse({code:1}),/did not succeed/)
+  assert.throws(()=>parseGoGoPayPayinOrderResponse({code:0,data:{url:'javascript:alert(1)'}}),/HTTPS/)
 })
