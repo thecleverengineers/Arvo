@@ -157,8 +157,18 @@ function App() {
   useEffect(() => {
     if (!user?.id || page !== 'Wallet') return undefined
     let active = true
+    let lastProviderCheckAt = 0
     const poll = async () => {
       if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastProviderCheckAt >= 55_000) {
+        lastProviderCheckAt = now
+        // Secure server-side /payin/query can recover a settled payment
+        // after a missed webhook. The browser never determines success.
+        try {
+          await api('/payment-gateways/gogopay/refresh-pending', { method: 'POST', body: {} })
+        } catch { /* Keep wallet available; reconciliation retries safely. */ }
+      }
       try {
         const response = await api('/wallet')
         if (active) setWallet(response)
