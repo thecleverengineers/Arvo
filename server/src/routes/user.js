@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
 import { z } from 'zod'
-import { ContentItem, Deposit, EmailVerification, InvestmentPlan, LedgerEntry, OtpChallenge, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, RewardClaim, SupportMessage, Transfer, User, Wallet, Withdrawal } from '../models.js'
+import { ContentItem, Deposit, EmailVerification, InvestmentPlan, LedgerEntry, OtpChallenge, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, RewardClaim, SupportMessage, Transfer, User, Wallet, Withdrawal } from '../models.js'
 import { asyncRoute, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { hashMpin, safeUser, verifyMpin } from '../security.js'
@@ -65,8 +65,8 @@ router.get('/settings', asyncRoute(async (_req, res) => {
   const settings = await PlatformSettings.findOne({ key: 'main' }).lean()
   res.set('Cache-Control', 'no-store')
   res.json({
-    paymentMethods: (settings?.paymentMethods || []).filter((method) => method.active && !isReservedGatewayMethod(method.key)).map(({ key, label, instructions }) => ({ key, label, instructions })),
-    onlineGateway: gogopayConfiguration(),
+    paymentMethods: [], // GoGoPay is the sole deposit option; legacy UPI methods are retired.
+    onlineGateway: gogopayConfiguration({ record: await GatewayConfiguration.findOne({ key: 'gogopay' }).lean() }),
     languages: settings?.languages?.length ? settings.languages : ['en'],
     themes: settings?.themeIds?.length ? settings.themeIds : ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'],
     activeTheme: ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'].includes(settings?.activeTheme) ? settings.activeTheme : 'emerald',
@@ -76,13 +76,20 @@ router.get('/settings', asyncRoute(async (_req, res) => {
 // Display only non-sensitive gateway availability; never expose provider credentials.
 router.get('/payment-gateways/gogopay', requireAuth, asyncRoute(async (_req, res) => {
   res.set('Cache-Control', 'no-store')
-  res.json({ gateway: gogopayConfiguration() })
+  const record = await GatewayConfiguration.findOne({ key: 'gogopay' }).lean()
+  res.json({ gateway: gogopayConfiguration({ record }) })
 }))
 
 // Fail closed until the exact provider signing and payment verification contract is implemented.
 router.post('/payment-gateways/gogopay/checkout', requireAuth, (_req, res) => {
   res.set('Cache-Control', 'no-store')
   return res.status(503).json({ error: 'GoGoPay online payments are awaiting provider verification. No payment was created and no wallet funds were credited.' })
+})
+
+// Reject unsigned callbacks until verified payment notification logic exists.
+router.post('/payment-gateways/gogopay/webhook', (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  return res.status(503).send('gateway inactive')
 })
 
 router.get('/plans', asyncRoute(async (_req, res) => {
@@ -194,6 +201,7 @@ router.get('/wallet', requireAuth, asyncRoute(async (req, res) => {
 }))
 
 router.post('/deposits', requireAuth, asyncRoute(async (req, res) => {
+  return res.status(410).json({ error: 'Manual deposits have been discontinued. GoGoPay is the only supported payment method and is not yet active.' })
   const requestKey = getRequestKey(req, res)
   if (!requestKey) return
   const prior = await Deposit.findOne({ userId: req.user._id, requestKey })
