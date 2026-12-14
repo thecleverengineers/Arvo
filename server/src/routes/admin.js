@@ -557,7 +557,7 @@ router.post('/gogopay/query', asyncRoute(async (req, res) => {
 // This action records the administrator's confirmation, not third-party proof.
 router.post('/gogopay/provider-approval', asyncRoute(async (req, res) => {
   const data = z.object({
-    reference: z.string().trim().min(6).max(120).regex(/^[A-Za-z0-9_ .:@/-]+$/),
+    reference: z.string().trim().min(6).max(120).regex(/^[A-Za-z0-9_ .:@-]+$/),
     confirmedWithProvider: z.literal(true),
   }).strict().safeParse(req.body)
   if (!data.success) return res.status(400).json({ error: 'Enter the provider onboarding/reference number and confirm approval with GoGoPay.' })
