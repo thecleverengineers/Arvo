@@ -114,6 +114,77 @@ export function parseGoGoPayPayinOrderResponse(response, { allowedCheckoutHosts 
 // response schemas and pay-in callback statuses still require verification.
 export const GOGOPAY_PAYIN_CREATE_PATH = '/payin/unifiedorder'
 
+// Source: supplied 'Collection and Inquiry' page: POST form /payin/query with
+// merchantid, out_trade_no, timestamp and sign. Status meanings come from the
+// signed query-response parameter table, not from payout callback examples.
+export const GOGOPAY_PAYIN_QUERY_PATH = '/payin/query'
+export const GOGOPAY_PAYIN_STATUSES = Object.freeze({
+  payin_ing: 'pending',
+  payin_success: 'successful',
+  payin_fail: 'failed',
+})
+
+export function prepareGoGoPayPayinQuery({ merchantId, merchantOrderNumber, timestamp, signingSecret }) {
+  if (typeof merchantId !== 'string' || !/^T\d{12,25}$/.test(merchantId)) throw new TypeError('Invalid merchant ID.')
+  if (typeof merchantOrderNumber !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(merchantOrderNumber)) throw new TypeError('Invalid merchant order number.')
+  if (typeof timestamp !== 'string' || !/^\d{10,13}$/.test(timestamp)) throw new TypeError('Invalid timestamp.')
+  const fields = { merchantid: merchantId, out_trade_no: merchantOrderNumber, timestamp }
+  return { ...fields, sign: signGoGoPayFields(fields, signingSecret) }
+}
+
+export function interpretGoGoPayPayinQueryResponse(response, { merchantId, merchantOrderNumber, signingSecret, expectedAmountPaise = null }) {
+  if (!response || typeof response !== 'object' || Array.isArray(response) || Number(response.code) !== 0) {
+    throw new TypeError('GoGoPay order query request was unsuccessful.')
+  }
+  const data = response.data
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new TypeError('Missing signed query data.')
+  if (!verifyGoGoPayFields(data, signingSecret)) throw new TypeError('Query response signature verification failed.')
+  if (data.merchantid !== merchantId || data.out_trade_no !== merchantOrderNumber) throw new TypeError('Query merchant or order number mismatch.')
+  if (!Object.hasOwn(GOGOPAY_PAYIN_STATUSES, data.status)) throw new TypeError('Unrecognized pay-in status.')
+  if (typeof data.total_fee !== 'string' || !/^(?:0|[1-9]\d*)\.\d{2}$/.test(data.total_fee)) throw new TypeError('Invalid provider amount.')
+  const amountPaise = Math.round(Number(data.total_fee) * 100)
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) throw new TypeError('Invalid payment amount.')
+  if (expectedAmountPaise !== null && ( !Number.isSafeInteger(expectedAmountPaise) || amountPaise !== expectedAmountPaise )) {
+    throw new TypeError('Provider payment amount does not match the expected amount.')
+  }
+  if (typeof data.order_number !== 'string' || !/^[A-Za-z0-9_-]{1,90}$/.test(data.order_number)) throw new TypeError('Invalid provider order reference.')
+  // The result is a VERIFIED REPORT, not permission to settle a wallet.
+  // Only a separately audited atomic settlement processor may credit funds.
+  return Object.freeze({
+    merchantOrderNumber,
+    providerOrderNumber: data.order_number,
+    status: data.status,
+    classification: GOGOPAY_PAYIN_STATUSES[data.status],
+    amountPaise,
+    signatureVerified: true,
+    canCreditWallet: false,
+  })
+}
+
+export async function queryGoGoPayPayinOrder({ merchantId, merchantOrderNumber, signingSecret, expectedAmountPaise = null, fetchImpl = fetch }) {
+  const path = GOGOPAY_PAYIN_QUERY_PATH
+  const endpoint = assertVerifiedDepositEndpoint(GOGOPAY_API_ORIGIN + path, [path])
+  const fields = prepareGoGoPayPayinQuery({
+    merchantId, merchantOrderNumber, timestamp: String(Math.floor(Date.now() / 1000)), signingSecret,
+  })
+  const response = await fetchImpl(endpoint, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: new URLSearchParams(fields).toString(),
+    signal: AbortSignal.timeout(9000),
+  })
+  if (!response.ok) throw new Error('GoGoPay query request failed.')
+  // Limit the response and never reflect raw signed payloads or credentials.
+  const raw = await response.text()
+  if (raw.length > 24_000) throw new Error('Unexpectedly large GoGoPay query response.')
+  let data
+  try { data = JSON.parse(raw) } catch { throw new Error('GoGoPay query did not return JSON.') }
+  return interpretGoGoPayPayinQueryResponse(data, { merchantId, merchantOrderNumber, signingSecret, expectedAmountPaise })
+}
+
+
+
 export function isReservedGatewayMethod(value) {
   return String(value || '').trim().toLowerCase() === GOGOPAY_METHOD_KEY
 }
