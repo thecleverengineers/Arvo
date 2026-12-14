@@ -66,3 +66,15 @@
 .gogopay-query-result {display:flex;flex-direction:column;gap:8px;margin-top:14px;padding:14px 15px;border:1px solid var(--border);border-radius:13px;background:var(--card-soft);font-size:11px;color:var(--text);overflow-wrap:anywhere;}
 .gogopay-query-result strong {color:var(--accent-strong);font-size:13px;}
 .gogopay-query-result small {color:var(--muted);line-height:1.55;}
+
+
+/* Production activation — provider attestation and real paid canary history */
+.gogopay-query-diagnostic .checkbox-row {display:flex;align-items:flex-start;gap:11px;line-height:1.6;font-size:12px;cursor:pointer;margin-top:7px;}
+.gogopay-query-diagnostic .checkbox-row input {width:17px;height:17px;flex:none;margin-top:2px;accent-color:var(--accent-strong,#c6a264);}
+.gogopay-query-diagnostic>small {display:block;margin-top:12px;color:var(--muted);overflow-wrap:anywhere;}
+.gogopay-live-orders {display:flex;flex-direction:column;gap:9px;margin-top:17px;padding-top:14px;border-top:1px solid var(--border);}
+.gogopay-live-orders>strong {font-size:13px;}
+.gogopay-live-order {display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:10px 12px;background:var(--card-soft);border-radius:11px;font-size:11px;overflow-wrap:anywhere;width:100%;}
+.gogopay-live-order small {color:var(--muted);}
+.gogopay-live-order .text-button {padding:3px 0;text-decoration:underline;text-underline-offset:2px;}
+@media(min-width:600px){.gogopay-live-order {flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;}}
