@@ -607,6 +607,15 @@ router.post('/gogopay/live-checkout', asyncRoute(async (req, res) => {
 
 // Query the provider for a previously created LOCAL order, not an arbitrary
 // order reference. Reconciliation applies the signed result atomically.
+router.get('/gogopay/recent-orders', asyncRoute(async (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const orders = await GatewayPaymentOrder.find({ activationCheck: true })
+    .sort({ createdAt: -1 }).limit(10)
+    .select('merchantOrderNumber amountPaise status callbackVerifiedAt creditedAt createdAt lastProviderStatus')
+    .lean()
+  res.json({ orders })
+}))
+
 router.post('/gogopay/reconcile-order', asyncRoute(async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const parsed = z.object({
