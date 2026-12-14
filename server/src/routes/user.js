@@ -67,7 +67,7 @@ router.get('/settings', asyncRoute(async (_req, res) => {
   res.set('Cache-Control', 'no-store')
   res.json({
     paymentMethods: [], // GoGoPay is the sole deposit option; legacy UPI methods are retired.
-    onlineGateway: gogopayConfiguration({ record: await GatewayConfiguration.findOne({ key: 'gogopay' }).lean() }),
+    onlineGateway: gogopayConfiguration({ record: await GatewayConfiguration.findOne({ key: 'gogopay' }).select('+signingKeyEncrypted').lean() }),
     languages: settings?.languages?.length ? settings.languages : ['en'],
     themes: settings?.themeIds?.length ? settings.themeIds : ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'],
     activeTheme: ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'].includes(settings?.activeTheme) ? settings.activeTheme : 'emerald',
@@ -77,7 +77,7 @@ router.get('/settings', asyncRoute(async (_req, res) => {
 // Display only non-sensitive gateway availability; never expose provider credentials.
 router.get('/payment-gateways/gogopay', requireAuth, asyncRoute(async (_req, res) => {
   res.set('Cache-Control', 'no-store')
-  const record = await GatewayConfiguration.findOne({ key: 'gogopay' }).lean()
+  const record = await GatewayConfiguration.findOne({ key: 'gogopay' }).select('+signingKeyEncrypted').lean()
   res.json({ gateway: gogopayConfiguration({ record }) })
 }))
 
