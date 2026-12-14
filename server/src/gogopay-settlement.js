@@ -1,0 +1,231 @@
+import { randomBytes } from 'node:crypto'
+import { Deposit, GatewayConfiguration, GatewayPaymentOrder, Wallet } from './models.js'
+import { audit, ledger, walletFor, withTransaction } from './transactions.js'
+import { queueFirstDepositReferralReward } from './rewards.js'
+import {
+  GOGOPAY_CALLBACK_URL, GOGOPAY_API_ORIGIN, GOGOPAY_PAYIN_CREATE_PATH,
+  decryptGatewaySecret, gogopayConfiguration, prepareGoGoPayPayinOrder,
+  queryGoGoPayPayinOrder, verifyGoGoPayFields,
+} from './gogopay.js'
+
+export const GOGOPAY_RECONCILE_BATCH = 15
+
+function paymentError(message, status = 409) {
+  return Object.assign(new Error(message), { status })
+}
+
+export function parseProviderAmount(amount) {
+  if (typeof amount !== 'string' || !/^(?:0|[1-9]\d{0,8})\.\d{2}$/.test(amount)) throw paymentError('Invalid provider amount.')
+  const paise = Number(amount.replace('.', ''))
+  if (!Number.isSafeInteger(paise) || paise <= 0) throw paymentError('Invalid provider amount.')
+  return paise
+}
+
+// The notification itself is NOT a payment instruction. A signed callback
+// only triggers an independent server-side signed /payin/query confirmation.
+export function verifyGoGoPayPayinCallback(body, { merchantId, signingSecret, order }) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.values(body).some(v => typeof v !== 'string') ||
+      Object.keys(body).length > 30 ||
+      ['merchantid','out_trade_no','status','total_fee','sign'].some(k => typeof body[k] !== 'string')) {
+    throw paymentError('Invalid provider notification.', 400)
+  }
+  if (!verifyGoGoPayFields(body, signingSecret)) throw paymentError('Invalid provider notification signature.', 401)
+  if (body.merchantid !== merchantId || body.merchantid !== order.merchantId ||
+      body.out_trade_no !== order.merchantOrderNumber) throw paymentError('Provider order does not match.')
+  if (!['payin_ing','payin_success','payin_fail'].includes(body.status)) throw paymentError('Unrecognized collection notification status.')
+  if (parseProviderAmount(body.total_fee) !== order.amountPaise) throw paymentError('Provider notification amount does not match.')
+  if (body.order_number && (!/^[A-Za-z0-9_-]{1,90}$/.test(body.order_number) ||
+      (order.providerOrderNumber && order.providerOrderNumber !== body.order_number))) {
+    throw paymentError('Provider order reference mismatch.')
+  }
+  return { status: body.status, merchantOrderNumber: order.merchantOrderNumber }
+}
+
+export async function getGatewayMerchant({ requireEnabled = false } = {}) {
+  const record = await GatewayConfiguration.findOne({ key: 'gogopay' }).select('+signingKeyEncrypted')
+  if (!record) throw paymentError('GoGoPay merchant configuration is missing.', 503)
+  const readiness = gogopayConfiguration({ record, hasSigningKey: Boolean(record.signingKeyEncrypted) })
+  if (requireEnabled && !readiness.enabled) throw paymentError('GoGoPay is not yet enabled for payment collection.', 503)
+  const signingSecret = record.signingKeyEncrypted
+    ? decryptGatewaySecret(record.signingKeyEncrypted)
+    : String(process.env.GOGOPAY_SIGNING_KEY || '')
+  if (!signingSecret || !readiness.prerequisites.merchantConfigured ||
+      !readiness.prerequisites.apiConfigured) throw paymentError('Merchant credentials are incomplete.', 503)
+  return { record, signingSecret }
+}
+
+// Persistent idempotency mapping is created in the SAME transaction as the
+// visible Deposit. No browser response can make an orphaned payment order.
+export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(requestKey)) throw paymentError('A valid idempotency key is required.', 400)
+  if (!Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > 1_000_000_000) throw paymentError('Invalid deposit amount.', 400)
+  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
+  if (amountPaise < record.minAmount * 100 || amountPaise > record.maxAmount * 100) throw paymentError('Deposit amount exceeds the configured merchant limits.', 400)
+  const mobile = String(user.mobile || '')
+  const name = String(user.name || '').replace(/\s+/g, '')
+  const email = String(user.email || '')
+  if (!/^[A-Za-z]{2,100}$/.test(name) || !/^\d{10}$/.test(mobile) ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !user.emailVerifiedAt) {
+    throw paymentError('Please complete your English-letter name, verified email and mobile in your profile before depositing.', 400)
+  }
+  const payment = await withTransaction(async session => {
+    const previous = await GatewayPaymentOrder.findOne({ userId: user._id, requestKey }).session(session)
+    if (previous) {
+      if (previous.amountPaise !== amountPaise) throw paymentError('The idempotency key has already been used for another amount.', 409)
+      return previous
+    }
+    // Deliberately generated inside the transaction; uniqueness is DB enforced.
+    const merchantOrderNumber = 'VG' + randomBytes(12).toString('hex').toUpperCase()
+    const [deposit] = await Deposit.create([{
+      userId: user._id, requestKey, amountPaise,
+      methodKey: 'gogopay', paymentReference: merchantOrderNumber, status: 'pending',
+    }], { session })
+    const [order] = await GatewayPaymentOrder.create([{
+      userId: user._id, depositId: deposit._id, requestKey,
+      merchantId: record.merchantId, merchantOrderNumber, amountPaise,
+      status: 'prepared',
+    }], { session })
+    return order
+  })
+  if (!['prepared', 'awaiting_confirmation'].includes(payment.status)) {
+    throw paymentError('That payment order can no longer be submitted. Please view its status.', 409)
+  }
+  const fields = prepareGoGoPayPayinOrder({
+    merchantId: payment.merchantId,
+    merchantOrderNumber: payment.merchantOrderNumber,
+    amountPaise: payment.amountPaise, customerName: name,
+    customerMobile: mobile, customerEmail: email,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+    signingSecret, notifyUrl: GOGOPAY_CALLBACK_URL, replyType: 'FORM',
+  })
+  return {
+    merchantOrderNumber: payment.merchantOrderNumber,
+    actionUrl: GOGOPAY_API_ORIGIN + GOGOPAY_PAYIN_CREATE_PATH,
+    fields,
+  }
+}
+
+export function settlementDecision(order, report) {
+  if (!order || !report || report.signatureVerified !== true ||
+      report.merchantOrderNumber !== order.merchantOrderNumber ||
+      report.amountPaise !== order.amountPaise ||
+      (order.providerOrderNumber && report.providerOrderNumber !== order.providerOrderNumber) ||
+      !report.providerOrderNumber) throw paymentError('Signed payment report does not match this order.')
+  if (order.status === 'credited') {
+    return report.status === 'payin_fail' ? 'review' : 'already_credited'
+  }
+  if (order.status === 'review_required') return 'review'
+  if (order.status === 'failed') return report.status === 'payin_success' ? 'review' : 'failed'
+  if (report.status === 'payin_success') return 'credit'
+  if (report.status === 'payin_fail') return 'failed'
+  if (report.status === 'payin_ing') return 'pending'
+  throw paymentError('Invalid verified provider status.')
+}
+
+// A conditional status transition + ledger + wallet increase are committed
+// atomically in one MongoDB transaction. Duplicate notifications / polling
+// will observe 'credited' and never add the amount again.
+export async function applyVerifiedGoGoPaySettlement(orderId, report) {
+  return withTransaction(async session => {
+    const current = await GatewayPaymentOrder.findById(orderId).session(session)
+    if (!current) throw paymentError('Local payment order not found.', 404)
+    const decision = settlementDecision(current, report)
+    if (decision === 'already_credited') return { state: 'credited', credited: false }
+    if (decision === 'review') {
+      await GatewayPaymentOrder.updateOne({ _id: current._id, status: { $ne: 'review_required' } },
+        { $set: { status: 'review_required', exceptionReason: 'Provider order status conflict after settlement', lastProviderStatus: report.status } }, { session })
+      await audit(session, current.userId, 'gateway.payment.review_required', 'gatewayPaymentOrder', current._id,
+        { providerStatus: report.status, reason: 'status_conflict' })
+      return { state: 'review_required', credited: false }
+    }
+    if (decision === 'failed') {
+      if (current.status !== 'failed') {
+        await GatewayPaymentOrder.updateOne({ _id: current._id, status: { $in: ['prepared', 'awaiting_confirmation'] } },
+          { $set: { status: 'failed', lastProviderStatus: report.status, queriedAt: new Date() } }, { session })
+        await Deposit.updateOne({ _id: current.depositId, status: 'pending' }, { $set: { status: 'rejected', reviewNote: 'GoGoPay reported payment failure' } }, { session })
+      }
+      return { state: 'failed', credited: false }
+    }
+    if (decision === 'pending') {
+      await GatewayPaymentOrder.updateOne({ _id: current._id, status: { $in: ['prepared', 'awaiting_confirmation'] } },
+        { $set: { status: 'awaiting_confirmation', lastProviderStatus: report.status, queriedAt: new Date() } }, { session })
+      return { state: 'pending', credited: false }
+    }
+    const updated = await GatewayPaymentOrder.findOneAndUpdate({
+      _id: current._id, status: { $in: ['prepared', 'awaiting_confirmation'] },
+    }, { $set: {
+      status: 'credited', lastProviderStatus: report.status,
+      providerOrderNumber: report.providerOrderNumber,
+      queriedAt: new Date(), creditedAt: new Date(),
+    } }, { new: true, session })
+    if (!updated) return { state: 'credited', credited: false }
+    const accepted = await Deposit.findOneAndUpdate({
+      _id: current.depositId, userId: current.userId, status: 'pending',
+      methodKey: 'gogopay', amountPaise: current.amountPaise,
+    }, { $set: {
+      status: 'accepted', reviewedAt: new Date(), reviewNote: 'Verified signed GoGoPay pay-in',
+    } }, { new: true, session })
+    if (!accepted) throw paymentError('Deposit record mismatch; settlement safely aborted.')
+    const wallet = await walletFor(current.userId, session)
+    wallet.availablePaise += current.amountPaise
+    await wallet.save({ session })
+    await ledger(session, {
+      userId: current.userId, kind: 'deposit', direction: 'credit',
+      amountPaise: current.amountPaise, referenceType: 'deposit',
+      referenceId: accepted._id, description: 'GoGoPay verified deposit',
+    })
+    await queueFirstDepositReferralReward(session, accepted)
+    await audit(session, current.userId, 'gateway.payment.credited', 'deposit', accepted._id,
+      { merchantOrderNumber: current.merchantOrderNumber, providerOrderNumber: report.providerOrderNumber, amountPaise: current.amountPaise })
+    return { state: 'credited', credited: true }
+  })
+}
+
+export async function reconcileGoGoPayOrder(order, { signedQuery = queryGoGoPayPayinOrder } = {}) {
+  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
+  if (order.merchantId !== record.merchantId) throw paymentError('Order belongs to another gateway merchant.')
+  const report = await signedQuery({
+    merchantId: order.merchantId,
+    merchantOrderNumber: order.merchantOrderNumber,
+    expectedAmountPaise: order.amountPaise,
+    signingSecret,
+  })
+  return applyVerifiedGoGoPaySettlement(order._id, report)
+}
+
+export async function reconcilePendingGoGoPayOrders({ limit = GOGOPAY_RECONCILE_BATCH } = {}) {
+  const { record } = await getGatewayMerchant({ requireEnabled: true })
+  const cutoff = new Date(Date.now() - 30 * 1000)
+  const due = await GatewayPaymentOrder.find({
+    merchantId: record.merchantId, status: { $in: ['prepared', 'awaiting_confirmation'] },
+    updatedAt: { $lte: cutoff },
+  }).sort({ updatedAt: 1 }).limit(Math.min(25, limit)).lean()
+  let reconciled = 0
+  for (const order of due) {
+    try {
+      await reconcileGoGoPayOrder(order)
+      reconciled++
+    } catch (error) {
+      // Preserve pending order for safe retry; never infer payment failure from
+      // transport errors. No raw signed payloads or secrets in logs.
+      console.warn('[gogopay] signed reconciliation pending:', order.merchantOrderNumber, error.message)
+      await GatewayPaymentOrder.updateOne(
+        { _id: order._id, status: { $in: ['prepared', 'awaiting_confirmation'] } },
+        { $set: { queriedAt: new Date() } },
+      )
+    }
+  }
+  return reconciled
+}
+
+export async function handleGoGoPayCallback(fields) {
+  if (!fields || typeof fields.out_trade_no !== 'string') throw paymentError('Missing merchant order reference.', 400)
+  const order = await GatewayPaymentOrder.findOne({ merchantOrderNumber: fields.out_trade_no })
+  if (!order) throw paymentError('Unknown payment order.', 404)
+  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
+  verifyGoGoPayPayinCallback(fields, { merchantId: record.merchantId, signingSecret, order })
+  await GatewayPaymentOrder.updateOne({ _id: order._id }, { $set: { callbackVerifiedAt: new Date() } })
+  // Do not trust a callback alone: signed independent query confirms settlement.
+  return reconcileGoGoPayOrder(order)
+}
