@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import mongoose from 'mongoose'
 import {
-  User, Deposit, GatewayPaymentOrder, Wallet, LedgerEntry,
+  User, Deposit, GatewayPaymentOrder, GatewayConfiguration, Wallet, LedgerEntry,
   AuditLog, PlatformSettings,
 } from '../src/models.js'
 import { applyVerifiedGoGoPaySettlement } from '../src/gogopay-settlement.js'
@@ -18,9 +18,14 @@ if (!uri) {
       await mongoose.connection.dropDatabase()
       await Promise.all([
         User.init(), Deposit.init(), GatewayPaymentOrder.init(),
-        Wallet.init(), LedgerEntry.init(), AuditLog.init(), PlatformSettings.init(),
+        Wallet.init(), LedgerEntry.init(), AuditLog.init(), PlatformSettings.init(), GatewayConfiguration.init(),
       ])
       const u = await User.create({ mobile: '9000000042', referralCode: 'CIREF0042' })
+      const gateway = await GatewayConfiguration.create({
+        key:'gogopay', merchantId:'T814321724353187',
+        requestedEnabled: true, providerApprovalReference:'merchant-approved-123',
+        providerApprovedAt: new Date(),
+      })
       const orderNo = 'VGTESTSETTLE00042'
       const dep = await Deposit.create({
         userId: u._id, requestKey: 'ci-request-00042', amountPaise: 12500,
@@ -61,6 +66,8 @@ if (!uri) {
         'reversals must never silently delete money without a separate authorized process')
       assert.equal(await LedgerEntry.countDocuments({ referenceType: 'deposit', referenceId: dep._id }), 1)
       assert.equal((await GatewayPaymentOrder.findById(order._id)).status, 'review_required')
+      assert.equal((await GatewayConfiguration.findById(gateway._id)).requestedEnabled, false,
+        'a contradictory reversal freezes public payment collection')
 
       const badNo = 'VGTESTSETTLEBAD42'
       const badDeposit = await Deposit.create({
@@ -105,6 +112,41 @@ if (!uri) {
       assert.equal((await Wallet.findOne({ userId: u._id })).availablePaise, 14800)
       assert.equal((await Deposit.findById(concurrentDeposit._id)).status, 'accepted')
       assert.equal(await LedgerEntry.countDocuments({ referenceType:'deposit', referenceId:concurrentDeposit._id }), 1)
+
+      // A genuine signed collection settlement plus callback is evidence for
+      // the admin activation checklist, never a manually set boolean.
+      const canaryNo = 'VGCANARYREALSAMPLE42'
+      const canaryDeposit = await Deposit.create({
+        userId:u._id, requestKey:'ci-canary-real-order42', amountPaise:10000,
+        methodKey:'gogopay', paymentReference:canaryNo,
+      })
+      const callbackAt = new Date()
+      const canaryOrder = await GatewayPaymentOrder.create({
+        userId:u._id, depositId:canaryDeposit._id,
+        requestKey:'ci-canary-real-order42', merchantId:'T814321724353187',
+        merchantOrderNumber:canaryNo, amountPaise:10000,
+        activationCheck:true, callbackVerifiedAt:callbackAt,
+      })
+      const canaryReport = {
+        signatureVerified:true, merchantOrderNumber:canaryNo,
+        providerOrderNumber:'SPROD42', amountPaise:10000, status:'payin_success',
+      }
+      assert.deepEqual(await applyVerifiedGoGoPaySettlement(canaryOrder._id, canaryReport),
+        { state:'credited', credited:true })
+      const evidence = await GatewayConfiguration.findById(gateway._id)
+      assert.equal(String(evidence.lastLiveSettlementOrderId), String(canaryOrder._id))
+      assert.equal(evidence.lastLiveSettlementAmountPaise, 10000)
+      assert.ok(evidence.lastLivePayinCallbackAt)
+      assert.equal((await Wallet.findOne({userId:u._id})).availablePaise, 24800)
+      assert.deepEqual(await applyVerifiedGoGoPaySettlement(canaryOrder._id, canaryReport),
+        { state:'credited', credited:false })
+      assert.equal(await LedgerEntry.countDocuments({referenceType:'deposit',referenceId:canaryDeposit._id}),1)
+      assert.deepEqual(await applyVerifiedGoGoPaySettlement(canaryOrder._id,
+        { ...canaryReport, status:'payin_fail' }), { state:'review_required', credited:false })
+      const invalidated = await GatewayConfiguration.findById(gateway._id)
+      assert.equal(invalidated.lastLiveSettlementOrderId, null)
+      assert.equal(invalidated.lastLivePayinCallbackAt, null)
+      assert.equal((await Wallet.findOne({userId:u._id})).availablePaise, 24800)
     } finally {
       await mongoose.disconnect()
     }
