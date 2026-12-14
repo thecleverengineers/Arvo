@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 export const GOGOPAY_METHOD_KEY = 'gogopay'
 export const GOGOPAY_API_ORIGIN = 'https://v202509.gogopay.live'
@@ -9,6 +9,51 @@ export const GOGOPAY_RETURN_URL = 'https://www.voltgrow.pro/?page=wallet'
 // authenticated callback verification, status reconciliation and settlement.
 // Do not make it switchable via a database field or environment variable.
 export const PROVIDER_PROTOCOL_VERIFIED = false
+
+// Documented GoGoPay MD5 signature format (Signature Algorithm screenshot):
+// 1. Trim each key/value and drop empty values and the 'sign' field.
+// 2. Sort parameter names by ascending ASCII (JS lexical order for ASCII keys).
+// 3. Join as key1=value1&key2=value2, append &key=<merchant secret>.
+// 4. Compute UTF-8 MD5, return lowercase hexadecimal.
+// No real payment is initiated by any of these pure functions.
+export function canonicalGoGoPayFields(fields) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.getPrototypeOf(fields) !== Object.prototype) {
+    throw new TypeError('Signature fields must be a plain object.')
+  }
+  const pairs = []
+  for (const [rawKey, rawValue] of Object.entries(fields)) {
+    const key = rawKey.trim()
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(key)) throw new TypeError('Invalid gateway signature parameter name.')
+    if (key === 'sign') continue
+    if (rawValue === undefined || rawValue === null) continue
+    if (!['string','number','boolean'].includes(typeof rawValue)) throw new TypeError('Invalid gateway signature parameter type.')
+    const value = String(rawValue).trim()
+    if (!value) continue
+    if (key.includes('&') || value.includes('&')) throw new TypeError('Ambiguous gateway signature parameter.')
+    pairs.push([key, value])
+  }
+  pairs.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+  return pairs.map(([key, value]) => `${key}=${value}`).join('&')
+}
+
+export function signGoGoPayFields(fields, secret) {
+  if (typeof secret !== 'string' || !secret.trim()) throw new TypeError('A merchant signing secret is required.')
+  const canonical = canonicalGoGoPayFields(fields)
+  if (!canonical) throw new TypeError('No signable gateway parameters supplied.')
+  return createHash('md5').update(`${canonical}&key=${secret}`, 'utf8').digest('hex')
+}
+
+export function verifyGoGoPayFields(fields, secret) {
+  if (!fields || typeof fields.sign !== 'string' || !/^[a-f0-9]{32}$/i.test(fields.sign)) return false
+  const expected = Buffer.from(signGoGoPayFields(fields, secret), 'hex')
+  const provided = Buffer.from(fields.sign, 'hex')
+  return timingSafeEqual(expected, provided)
+}
+
+// Known from user's pay-in order creation screenshot. This is reference data,
+// not authorization to create real orders; the complete success and query
+// response schemas and pay-in callback statuses still require verification.
+export const GOGOPAY_PAYIN_CREATE_PATH = '/payin/unifiedorder'
 
 export function isReservedGatewayMethod(value) {
   return String(value || '').trim().toLowerCase() === GOGOPAY_METHOD_KEY
