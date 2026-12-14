@@ -56,6 +56,7 @@ const adminSectionNames = {
   plans: 'Plans',
   content: 'Content',
   themes: 'Themes',
+  'payment-gateway': 'Payment Gateway',
   settings: 'Settings',
   users: 'Users',
   support: 'Support',
@@ -1412,6 +1413,110 @@ function AdminPlanTerms({ plan, busy, onSave }) {
   </div>
 }
 
+function GoGoPayAdminPanel({ initial, notify }) {
+  const [gateway, setGateway] = useState(initial || null)
+  const [form, setForm] = useState({
+    merchantId: initial?.merchantId || 'T814321724353187',
+    apiBase: initial?.apiBase || 'https://v202509.gogopay.live',
+    channel: initial?.channel || '',
+    minAmount: String(initial?.minAmount ?? 100),
+    maxAmount: String(initial?.maxAmount ?? 100000),
+  })
+  const [signingSecret, setSigningSecret] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [resultMessage, setResultMessage] = useState('')
+  const [resultError, setResultError] = useState('')
+
+  useEffect(() => {
+    if (!initial) return
+    setGateway(initial)
+    setForm({
+      merchantId: initial.merchantId || 'T814321724353187',
+      apiBase: initial.apiBase || 'https://v202509.gogopay.live',
+      channel: initial.channel || '',
+      minAmount: String(initial.minAmount ?? 100),
+      maxAmount: String(initial.maxAmount ?? 100000),
+    })
+  }, [initial])
+
+  async function send(path, method, body, successMessage) {
+    setBusy(true); setResultError(''); setResultMessage('')
+    try {
+      const response = await api(path, { method, ...(body ? { body } : {}) })
+      if (response.gateway) setGateway(response.gateway)
+      const message = response.message || successMessage
+      if (message) { setResultMessage(message); notify(message) }
+      return response
+    } catch (error) { setResultError(error.message); return null }
+    finally { setBusy(false) }
+  }
+
+  async function save(event) {
+    event.preventDefault()
+    const saved = await send('/admin/gogopay/config', 'PUT', {
+      ...form, minAmount: Number(form.minAmount), maxAmount: Number(form.maxAmount),
+      ...(signingSecret ? { signingSecret } : {}),
+    }, 'GoGoPay configuration saved.')
+    if (saved) setSigningSecret('')
+  }
+
+  const checks = [
+    ['Merchant ID', gateway?.prerequisites?.merchantConfigured],
+    ['Provider API URL', gateway?.prerequisites?.apiConfigured],
+    ['Encrypted secret storage', gateway?.prerequisites?.encryptionReady],
+    ['Merchant signing secret', gateway?.prerequisites?.signingKeyConfigured],
+    ['Provider connection', gateway?.prerequisites?.connectionTestPassed],
+    ['Signed API implementation', gateway?.prerequisites?.protocolVerified],
+    ['Verified callbacks', gateway?.prerequisites?.callbacksVerified],
+    ['Sandbox settlement test', gateway?.prerequisites?.sandboxTestPassed],
+  ]
+  const readyToActivate = checks.every(([, ok]) => ok)
+  return <div className="gogopay-console">
+    <div className="gogopay-console-heading">
+      <div><span className="eyebrow">EXCLUSIVE DEPOSIT PROVIDER</span><h2>GoGoPay Gateway</h2><p>Configure the merchant, securely store credentials and test connectivity. GoGoPay is the only deposit method shown to members.</p></div>
+      <span className={'gogopay-status-pill ' + (gateway?.enabled ? 'is-live' : '')}>{gateway?.enabled ? 'Active' : 'Not active'}</span>
+    </div>
+    {resultError && <p className="form-error" role="alert">{resultError}</p>}
+    {resultMessage && <p className="gogopay-result" role="status">{resultMessage}</p>}
+    <div className="gogopay-console-columns">
+      <section className="admin-form-card">
+        <span className="eyebrow">MERCHANT INTEGRATION</span><h3>Account & API configuration</h3>
+        <p>Changes are available only to administrators. The signing secret is encrypted on the server, and its saved value is never displayed.</p>
+        <form className="gogopay-config-form" onSubmit={save} autoComplete="off">
+          <label>Merchant ID<input className="form-input" value={form.merchantId} onChange={e => setForm({ ...form, merchantId: e.target.value })} required placeholder="T814321724353187"/></label>
+          <label>API base URL<input className="form-input" type="url" value={form.apiBase} onChange={e => setForm({ ...form, apiBase: e.target.value })} required/></label>
+          <label>Payment channel (provider-issued)<input className="form-input" value={form.channel} onChange={e => setForm({ ...form, channel: e.target.value })} maxLength={80} placeholder="Enter channel from GoGoPay documentation"/></label>
+          <div className="gogopay-amounts">
+            <label>Minimum deposit (INR)<input className="form-input" type="number" min="1" step="1" value={form.minAmount} onChange={e => setForm({ ...form, minAmount: e.target.value })} required/></label>
+            <label>Maximum deposit (INR)<input className="form-input" type="number" min="1" step="1" value={form.maxAmount} onChange={e => setForm({ ...form, maxAmount: e.target.value })} required/></label>
+          </div>
+          <label>Merchant API signing secret<input className="form-input" type="password" value={signingSecret} onChange={e => setSigningSecret(e.target.value)} autoComplete="new-password" placeholder={gateway?.prerequisites?.signingKeyConfigured ? 'Saved — enter only to replace' : 'Enter the signing key from GoGoPay'} maxLength={2048}/><small>Leave empty to retain your existing secret. Never add your secret to frontend code.</small></label>
+          <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save GoGoPay configuration'}</button>
+        </form>
+        <div className="gogopay-provider-links">
+          <span>Callback / notify URL <button type="button" className="text-button" onClick={() => { navigator.clipboard?.writeText(gateway?.callbackUrl || 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook'); notify('Callback URL copied') }}>Copy</button></span>
+          <code>{gateway?.callbackUrl || 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook'}</code>
+          <span>Customer return URL</span>
+          <code>{gateway?.returnUrl || 'https://www.voltgrow.pro/?page=wallet'}</code>
+          <a href="https://www.showdoc.com.cn/jltech" target="_blank" rel="noopener noreferrer">Open GoGoPay API documentation</a>
+        </div>
+      </section>
+      <section className="admin-form-card">
+        <span className="eyebrow">READINESS & ACTIVATION</span><h3>Gateway checklist</h3>
+        <p>Only a provider-verified payment flow can be activated. A reachable API host does not confirm that money has been collected.</p>
+        <div className="gogopay-checklist">{checks.map(([title, ok]) => <div key={title}><span className={ok ? 'gogopay-check-yes' : 'gogopay-check-no'}>{ok ? '✓' : '○'}</span><span>{title}</span><strong>{ok ? 'Ready' : 'Pending'}</strong></div>)}</div>
+        <div className="gogopay-activation-actions">
+          <button type="button" className="outline-button" disabled={busy} onClick={() => send('/admin/gogopay/check', 'POST', {}, 'Connectivity test completed')}>Test API connection</button>
+          <button type="button" className="primary-button" disabled={busy || !readyToActivate || gateway?.enabled} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: true }, 'Gateway activated')}>Activate GoGoPay</button>
+          <button type="button" className="outline-button" disabled={busy || !(gateway?.enabled || gateway?.requestedEnabled)} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: false }, 'Gateway deactivated')}>Deactivate</button>
+        </div>
+        <p className="gogopay-activation-warning">Activation is locked until the provider's signed order creation, callback verification, payment status queries, and sandbox settlement tests are implemented. Saving credentials does not authorize charges or wallet credits.</p>
+        {gateway?.lastConnectionTestAt && <p className="gogopay-last-test">Last check: {new Date(gateway.lastConnectionTestAt).toLocaleString('en-IN')} · {gateway.lastConnectionTestMessage}</p>}
+      </section>
+    </div>
+  </div>
+}
+
 function AdminPage({ notify, onRefresh, onExit }) {
   const [tab, setTab] = useState(() => adminTabFromLocation())
   const [planRoute, setPlanRoute] = useState(() => adminPlanRouteFromLocation())
@@ -1469,7 +1574,7 @@ function AdminPage({ notify, onRefresh, onExit }) {
   async function load(nextTab = tab) {
     setBusy(true); setError('')
     try {
-      const routes = { Overview: '/admin/overview', Deposits: '/admin/deposits', Withdrawals: '/admin/withdrawals', Applications: '/admin/applications', Positions: '/admin/positions', Rewards: '/admin/rewards', Plans: '/admin/plans', Users: `/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`, Settings: '/admin/settings', Themes: '/admin/settings', Ledger: '/admin/ledger' }
+      const routes = { 'Payment Gateway': '/admin/gogopay', Overview: '/admin/overview', Deposits: '/admin/deposits', Withdrawals: '/admin/withdrawals', Applications: '/admin/applications', Positions: '/admin/positions', Rewards: '/admin/rewards', Plans: '/admin/plans', Users: `/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`, Settings: '/admin/settings', Themes: '/admin/settings', Ledger: '/admin/ledger' }
       const result = await api(routes[nextTab])
       setData(result)
       if (nextTab === 'Settings' || nextTab === 'Themes') {
@@ -1632,15 +1737,15 @@ function AdminPage({ notify, onRefresh, onExit }) {
   async function saveSettings() {
     if (!settings) return
     const languages = [...new Set(languagesText.split(',').map((item) => item.trim().toLowerCase()).filter(Boolean))]
-    await mutate('/admin/settings', 'PUT', { paymentMethods: settings.paymentMethods || [], languages, themeIds: settings.themeIds || themes.map((item) => item.id), rewards: rewardDraft }, 'Platform settings saved')
+    await mutate('/admin/settings', 'PUT', { paymentMethods: [], languages, themeIds: settings.themeIds || themes.map((item) => item.id), rewards: rewardDraft }, 'Platform settings saved')
   }
 
-  const titleForTab = { Overview: 'Overview', Deposits: 'Deposits', Withdrawals: 'Withdrawals', Applications: 'Plan applications', Positions: 'Investment positions', Rewards: 'Rewards', Plans: 'Investment plans', Users: 'User management', Content: 'Content management', Support: 'Support inbox', Themes: 'Theme studio', Settings: 'Platform settings', Ledger: 'Transaction ledger' }
-  const descriptionForTab = { Overview: 'A live view of users, balances and platform activity.', Deposits: 'Review and process incoming deposit requests.', Withdrawals: 'Review payout requests and mark completed transfers.', Applications: 'Approve or decline investment plan applications.', Positions: 'Track active plans and release scheduled returns.', Rewards: 'Review referral and bonus reward claims.', Plans: 'Publish plans, edit terms, set prices and manage plan images.', Users: 'Manage member access and administrator roles.', Content: 'Publish home announcements, updates and website content.', Support: 'Respond to member questions and support conversations.', Themes: 'Preview and publish the visual theme for VoltGrow.', Settings: 'Configure payment methods, languages and reward rules.', Ledger: 'Browse posted wallet activity across VoltGrow.' }
+  const titleForTab = { 'Payment Gateway': 'Payment Gateway', Overview: 'Overview', Deposits: 'Deposits', Withdrawals: 'Withdrawals', Applications: 'Plan applications', Positions: 'Investment positions', Rewards: 'Rewards', Plans: 'Investment plans', Users: 'User management', Content: 'Content management', Support: 'Support inbox', Themes: 'Theme studio', Settings: 'Platform settings', Ledger: 'Transaction ledger' }
+  const descriptionForTab = { 'Payment Gateway': 'Manage your GoGoPay merchant account, credentials, connection test and activation.', Overview: 'A live view of users, balances and platform activity.', Deposits: 'Review and process incoming deposit requests.', Withdrawals: 'Review payout requests and mark completed transfers.', Applications: 'Approve or decline investment plan applications.', Positions: 'Track active plans and release scheduled returns.', Rewards: 'Review referral and bonus reward claims.', Plans: 'Publish plans, edit terms, set prices and manage plan images.', Users: 'Manage member access and administrator roles.', Content: 'Publish home announcements, updates and website content.', Support: 'Respond to member questions and support conversations.', Themes: 'Preview and publish the visual theme for VoltGrow.', Settings: 'Configure payment methods, languages and reward rules.', Ledger: 'Browse posted wallet activity across VoltGrow.' }
   const navGroups = [
     { label: 'Workspace', items: [['Overview', 'home']] },
     { label: 'Operations', items: [['Deposits', 'arrowDown'], ['Withdrawals', 'arrowUp'], ['Applications', 'check'], ['Positions', 'layers'], ['Rewards', 'gift'], ['Ledger', 'chart']] },
-    { label: 'Platform', items: [['Plans', 'layers'], ['Content', 'list'], ['Themes', 'spark'], ['Settings', 'sun']] },
+    { label: 'Platform', items: [['Plans', 'layers'], ['Content', 'list'], ['Themes', 'spark'], ['Payment Gateway', 'wallet'], ['Settings', 'sun']] },
     { label: 'People', items: [['Users', 'users'], ['Support', 'help']] },
   ]
   return <div className="admin-workspace">
@@ -1655,6 +1760,7 @@ function AdminPage({ notify, onRefresh, onExit }) {
       <header className="admin-header"><div className="admin-header-title"><button type="button" className="admin-menu-trigger" aria-label="Open admin navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}><Icon name="list" size={20}/></button><div><span className="admin-header-kicker">VOLTGROW CONTROL CENTRE <i>/</i> {tab === 'Plans' && planRoute.view !== 'list' ? 'PLANS / ' + planRoute.view.toUpperCase() : tab.toUpperCase()}</span><h1>{tab === 'Plans' ? (planRoute.view === 'detail' ? (selectedPlan?.name || 'Plan details') : planRoute.view === 'edit' ? 'Edit investment plan' : planRoute.view === 'add' ? 'Add investment plan' : titleForTab[tab]) : titleForTab[tab]}</h1><p>{tab === 'Plans' && planRoute.view !== 'list' ? (planRoute.view === 'detail' ? 'Review this plan’s terms, return and publishing status.' : planRoute.view === 'edit' ? 'Update the plan information, pricing and availability.' : 'Create a plan with its own fixed amount, returns and duration.') : descriptionForTab[tab]}</p></div></div><div className="admin-header-actions"><span className="admin-live-pill"><i/>Admin workspace</span><button type="button" className="admin-view-site" onClick={onExit}><Icon name="home" size={16}/><span>View site</span></button></div></header>
       <div className="admin-view-body">{busy && <div className="inline-loading">Loading…</div>}{error && <p className="form-error admin-error">{error}</p>}
     {tab === 'Overview' && data?.overview && <><div className="admin-stat-grid">{[['Users',data.overview.users],['Active users',data.overview.activeUsers],['Published plans',data.overview.plans],['Pending deposits',data.overview.pendingDeposits],['Pending withdrawals',data.overview.pendingWithdrawals],['Plan applications',data.overview.pendingApplications]].map(([label,value]) => <div className="admin-stat" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><section className="section-block"><div className="section-heading"><div><span className="eyebrow">LATEST LEDGER ENTRIES</span><h2>Recent account activity</h2></div><button className="inline-link" onClick={() => openTab('Ledger')}>Open log <Icon name="chevron" size={15}/></button></div><LedgerTable entries={data.overview.recentEntries || []}/></section></>}
+    {tab === 'Payment Gateway' && <GoGoPayAdminPanel initial={data?.gateway} notify={notify}/>} 
     {tab === 'Deposits' && <RequestTable items={data?.deposits || []} type="deposit" onDecision={(item, decision) => mutate(`/admin/deposits/${item._id}/review`, 'PATCH', { decision }, `Deposit ${decision}ed`)}/>}
     {tab === 'Withdrawals' && <RequestTable items={data?.withdrawals || []} type="withdrawal" onDecision={(item, decision) => mutate(`/admin/withdrawals/${item._id}/review`, 'PATCH', { decision }, `Withdrawal ${decision}`)}/>}
     {tab === 'Applications' && <RequestTable items={data?.applications || []} type="application" onDecision={(item, decision) => mutate(`/admin/applications/${item._id}/review`, 'PATCH', { decision }, `Application ${decision}ed`)}/>}
@@ -1693,7 +1799,7 @@ function AdminPage({ notify, onRefresh, onExit }) {
       </form>}
     </>}{tab === 'Users' && <><form className="admin-search" onSubmit={(e) => { e.preventDefault(); load('Users') }}><input className="form-input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search mobile or name"/><button className="outline-button">Search</button></form><div className="admin-table-card">{(data?.users || []).map((item) => <div className="admin-user-row" key={item.id}><div><strong>{item.name || 'New member'}</strong><span>+91 {item.mobile} · {item.email || 'No email'}</span></div><span className="admin-role-pill">{item.role === 'admin' ? 'Administrator' : 'Member'}</span><button className="outline-button compact-button" onClick={() => mutate(`/admin/users/${item.id}`, 'PATCH', { role: item.role === 'admin' ? 'user' : 'admin' }, item.role === 'admin' ? 'Administrator access removed' : 'Administrator access granted')}>{item.role === 'admin' ? 'Remove admin' : 'Make admin'}</button><button className="outline-button compact-button" onClick={() => mutate(`/admin/users/${item.id}`, 'PATCH', { status: item.status === 'active' ? 'blocked' : 'active' }, item.status === 'active' ? 'User blocked' : 'User activated')}>{item.status === 'active' ? 'Block' : 'Activate'}</button></div>)}</div></>}
     {tab === 'Themes' && settings && <ThemeStudio activeTheme={settings.activeTheme || 'emerald'} draftTheme={themeDraft} onSelect={setThemeDraft} onPublish={publishTheme} busy={busy}/>}
-    {tab === 'Settings' && settings && <div className="admin-settings-grid"><section className="admin-form-card"><span className="eyebrow">DEPOSIT METHODS</span><h3>Payment instructions</h3><p>These instructions appear to users. Requests stay pending until an administrator verifies the payment outside VoltGrow.</p>{(settings.paymentMethods || []).map((method, index) => <div className="method-edit-row" key={`${method.key}-${index}`}><label>Label<input className="form-input" value={method.label} onChange={(e) => setSettings({ ...settings, paymentMethods: settings.paymentMethods.map((item, i) => i === index ? { ...item, label: e.target.value } : item) })}/></label><label>Instructions<textarea className="form-input" value={method.instructions} onChange={(e) => setSettings({ ...settings, paymentMethods: settings.paymentMethods.map((item, i) => i === index ? { ...item, instructions: e.target.value } : item) })}/></label><label className="checkbox-row"><input type="checkbox" checked={method.active} onChange={(e) => setSettings({ ...settings, paymentMethods: settings.paymentMethods.map((item, i) => i === index ? { ...item, active: e.target.checked } : item) })}/> Active</label><button className="text-button" onClick={() => setSettings({ ...settings, paymentMethods: settings.paymentMethods.filter((_, i) => i !== index) })}>Remove</button></div>)}<div className="method-add-form"><label>Key<input className="form-input" value={methodForm.key} onChange={(e) => setMethodForm({ ...methodForm, key: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} placeholder="upi-main"/></label><label>Display label<input className="form-input" value={methodForm.label} onChange={(e) => setMethodForm({ ...methodForm, label: e.target.value })} placeholder="UPI transfer"/></label><label>Payment instructions<textarea className="form-input" value={methodForm.instructions} onChange={(e) => setMethodForm({ ...methodForm, instructions: e.target.value })} placeholder="Add the payment details users should see"/></label><button className="outline-button" type="button" onClick={addPaymentMethod}><Icon name="plus" size={15}/> Add method</button></div><button className="primary-button" onClick={saveSettings} disabled={busy}>Save platform settings</button></section><section className="admin-form-card admin-reward-settings"><span className="eyebrow">REWARD RULES</span><h3>Referral and bonus policy</h3><p>Rates use approved plan activity. Claims and scheduled returns require administrator review before wallet credit.</p><label className="checkbox-row"><input type="checkbox" checked={rewardDraft.enabled} onChange={(e) => setRewardDraft({ ...rewardDraft, enabled: e.target.checked })}/> Enable rewards</label><label>Welcome bonus (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.welcomeBonus} onChange={(e) => setRewardDraft({ ...rewardDraft, welcomeBonus: e.target.value })}/><small>Requires an accepted deposit and an accepted plan application.</small></label><label>Direct referral joining bonus (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.joiningBonus} onChange={(e) => setRewardDraft({ ...rewardDraft, joiningBonus: e.target.value })}/><small>Queued for review when a referred member registers.</small></label><div className="referral-level-editor"><div className="referral-level-heading"><strong>Plan referral commission</strong><span>Percentage of an accepted plan investment paid to each configured sponsor level.</span></div>{(rewardDraft.referralLevels || []).map((item, index) => <div className="referral-level-row" key={index}><label>Level {index + 1} commission (%)<input className="form-input" type="number" min="0" max="100" step="0.01" value={item.commissionPct} onChange={(e) => setRewardDraft((current) => ({ ...current, referralLevels: current.referralLevels.map((level, row) => row === index ? { ...level, commissionPct: e.target.value } : level) }))}/></label><button type="button" className="outline-button compact-button" onClick={() => setRewardDraft((current) => ({ ...current, referralLevels: current.referralLevels.filter((_, row) => row !== index) }))}>Remove level</button></div>)}{!(rewardDraft.referralLevels || []).length && <p className="referral-level-empty">No plan referral commission levels are active.</p>}<button type="button" className="outline-button compact-button" disabled={(rewardDraft.referralLevels || []).length >= 20} onClick={() => setRewardDraft((current) => ({ ...current, referralLevels: [...(current.referralLevels || []), { commissionPct: '0' }] }))}>Add referral level</button></div><label>Level 1 first deposit bonus (%)<input className="form-input" type="number" min="0" max="100" step="0.01" value={rewardDraft.firstDepositLevel1Pct} onChange={(e) => setRewardDraft({ ...rewardDraft, firstDepositLevel1Pct: e.target.value })}/><small>Paid to the direct referrer after the referred member’s first deposit is approved.</small></label><label>Team milestone threshold (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.teamMilestone} onChange={(e) => setRewardDraft({ ...rewardDraft, teamMilestone: e.target.value })}/></label><label>Team milestone reward (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.teamMilestoneReward} onChange={(e) => setRewardDraft({ ...rewardDraft, teamMilestoneReward: e.target.value })}/></label><label>Daily invite reward (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.dailyInviteReward} onChange={(e) => setRewardDraft({ ...rewardDraft, dailyInviteReward: e.target.value })}/><small>Requires a direct referral’s accepted plan application that day.</small></label><button className="primary-button" onClick={saveSettings} disabled={busy}>Save reward policy</button></section><section className="admin-form-card"><span className="eyebrow">APP THEMES</span><h3>Available themes</h3><p>All users see the one theme published in the Themes tab.</p><div className="theme-admin-list">{themes.map((item) => <span key={item.id}><i style={{ background: item.colors[0] }}/>{item.name}{settings.activeTheme === item.id ? ' · Live' : ''}</span>)}</div><span className="eyebrow settings-note">ONLINE PAYMENT GATEWAY</span><div className="gogopay-admin-panel"><strong>GoGoPay · Pay-in integration</strong><span className="gogopay-disabled-status">Not active — merchant setup in progress</span><p>Merchant: {integrations?.gogopay?.merchantId || 'Not configured'}<span>API: {integrations?.gogopay?.apiOrigin || 'Not configured'}</span></p><p>Merchant ID and API origin are stored in Render server environment settings, never in the frontend. Signing verification and provider callback processing are still required. No automatic wallet credits are enabled.</p><a href="https://www.showdoc.com.cn/jltech" target="_blank" rel="noopener noreferrer">Provider integration documentation <Icon name="chevron" size={15}/></a></div><span className="eyebrow settings-note">EMAIL SETTINGS</span><p className={integrations?.emailConfigured ? 'integration-state integration-ready' : 'integration-state'}>{integrations?.emailConfigured ? 'SMTP is configured. Email verification messages can be sent.' : 'SMTP is not configured. Add SMTP_HOST, SMTP_USER and SMTP_PASSWORD to the API environment to enable verification email.'}</p><span className="eyebrow settings-note">LANGUAGE CODES</span><label>Enabled content languages<input className="form-input" value={languagesText} onChange={(e) => setLanguagesText(e.target.value)} placeholder="en, hi"/></label><p>Use ISO language codes for content records. Add translated content for each code before publishing it.</p><button className="primary-button" onClick={saveSettings} disabled={busy}>Save platform settings</button></section></div>}
+    {tab === 'Settings' && settings && <div className="admin-settings-grid"><section className="admin-form-card admin-reward-settings"><span className="eyebrow">REWARD RULES</span><h3>Referral and bonus policy</h3><p>Rates use approved plan activity. Claims and scheduled returns require administrator review before wallet credit.</p><label className="checkbox-row"><input type="checkbox" checked={rewardDraft.enabled} onChange={(e) => setRewardDraft({ ...rewardDraft, enabled: e.target.checked })}/> Enable rewards</label><label>Welcome bonus (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.welcomeBonus} onChange={(e) => setRewardDraft({ ...rewardDraft, welcomeBonus: e.target.value })}/><small>Requires an accepted deposit and an accepted plan application.</small></label><label>Direct referral joining bonus (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.joiningBonus} onChange={(e) => setRewardDraft({ ...rewardDraft, joiningBonus: e.target.value })}/><small>Queued for review when a referred member registers.</small></label><div className="referral-level-editor"><div className="referral-level-heading"><strong>Plan referral commission</strong><span>Percentage of an accepted plan investment paid to each configured sponsor level.</span></div>{(rewardDraft.referralLevels || []).map((item, index) => <div className="referral-level-row" key={index}><label>Level {index + 1} commission (%)<input className="form-input" type="number" min="0" max="100" step="0.01" value={item.commissionPct} onChange={(e) => setRewardDraft((current) => ({ ...current, referralLevels: current.referralLevels.map((level, row) => row === index ? { ...level, commissionPct: e.target.value } : level) }))}/></label><button type="button" className="outline-button compact-button" onClick={() => setRewardDraft((current) => ({ ...current, referralLevels: current.referralLevels.filter((_, row) => row !== index) }))}>Remove level</button></div>)}{!(rewardDraft.referralLevels || []).length && <p className="referral-level-empty">No plan referral commission levels are active.</p>}<button type="button" className="outline-button compact-button" disabled={(rewardDraft.referralLevels || []).length >= 20} onClick={() => setRewardDraft((current) => ({ ...current, referralLevels: [...(current.referralLevels || []), { commissionPct: '0' }] }))}>Add referral level</button></div><label>Level 1 first deposit bonus (%)<input className="form-input" type="number" min="0" max="100" step="0.01" value={rewardDraft.firstDepositLevel1Pct} onChange={(e) => setRewardDraft({ ...rewardDraft, firstDepositLevel1Pct: e.target.value })}/><small>Paid to the direct referrer after the referred member’s first deposit is approved.</small></label><label>Team milestone threshold (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.teamMilestone} onChange={(e) => setRewardDraft({ ...rewardDraft, teamMilestone: e.target.value })}/></label><label>Team milestone reward (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.teamMilestoneReward} onChange={(e) => setRewardDraft({ ...rewardDraft, teamMilestoneReward: e.target.value })}/></label><label>Daily invite reward (INR)<input className="form-input" type="number" min="0" step="0.01" value={rewardDraft.dailyInviteReward} onChange={(e) => setRewardDraft({ ...rewardDraft, dailyInviteReward: e.target.value })}/><small>Requires a direct referral’s accepted plan application that day.</small></label><button className="primary-button" onClick={saveSettings} disabled={busy}>Save reward policy</button></section><section className="admin-form-card"><span className="eyebrow">APP THEMES</span><h3>Available themes</h3><p>All users see the one theme published in the Themes tab.</p><div className="theme-admin-list">{themes.map((item) => <span key={item.id}><i style={{ background: item.colors[0] }}/>{item.name}{settings.activeTheme === item.id ? ' · Live' : ''}</span>)}</div><span className="eyebrow settings-note">EMAIL SETTINGS</span><p className={integrations?.emailConfigured ? 'integration-state integration-ready' : 'integration-state'}>{integrations?.emailConfigured ? 'SMTP is configured. Email verification messages can be sent.' : 'SMTP is not configured. Add SMTP_HOST, SMTP_USER and SMTP_PASSWORD to the API environment to enable verification email.'}</p><span className="eyebrow settings-note">LANGUAGE CODES</span><label>Enabled content languages<input className="form-input" value={languagesText} onChange={(e) => setLanguagesText(e.target.value)} placeholder="en, hi"/></label><p>Use ISO language codes for content records. Add translated content for each code before publishing it.</p><button className="primary-button" onClick={saveSettings} disabled={busy}>Save platform settings</button></section></div>}
     {tab === 'Content' && <ContentManager onChanged={onRefresh}/>}
     {tab === 'Support' && <AdminSupportPanel/>}
     {tab === 'Ledger' && <LedgerTable entries={data?.entries || []}/>}
