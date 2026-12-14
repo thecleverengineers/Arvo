@@ -4,6 +4,7 @@ import {
   gogopayConfiguration, isReservedGatewayMethod, GOGOPAY_METHOD_KEY,
   validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret,
   PROVIDER_PROTOCOL_VERIFIED, assertVerifiedDepositEndpoint,
+  canonicalGoGoPayFields, signGoGoPayFields, verifyGoGoPayFields, GOGOPAY_PAYIN_CREATE_PATH,
 } from '../src/gogopay.js'
 
 test('GoGoPay is the only reserved deposit method', () => {
@@ -69,4 +70,30 @@ test('a documented payout API cannot be selected as a customer deposit endpoint'
     'https://v202509.gogopay.live/provider-verified-example',
     ['/provider-verified-example'],
   ), 'https://v202509.gogopay.live/provider-verified-example')
+})
+
+test('MD5 signature uses ascending ASCII field names, trims spaces and excludes sign/empty', () => {
+  assert.equal(canonicalGoGoPayFields({ b:' 2 ', sign:'ignored', a:'1', unused:' ', nil:null }), 'a=1&b=2')
+  assert.equal(signGoGoPayFields({ b:'2', a:'1', sign:'anything' }, 'secret'), '9f565ccd686cfa5dc3b06b3a89e4e3ad')
+  assert.equal(signGoGoPayFields({ merchantid:'T814321724353187', timestamp:'1765690000', amount:'100.00' }, 'merchant-secret'),
+    '5c9bf0363568d5e0863cbd703dec670a')
+})
+
+test('callback signature validation rejects tampering and invalid lengths', () => {
+  const data = { merchantid:'T814321724353187', out_trade_no:'order-123', status:'success', total_fee:'125.00' }
+  const sign = signGoGoPayFields(data, 'private-secret')
+  assert.equal(verifyGoGoPayFields({ ...data, sign }, 'private-secret'), true)
+  assert.equal(verifyGoGoPayFields({ ...data, total_fee:'999.00', sign }, 'private-secret'), false)
+  assert.equal(verifyGoGoPayFields({ ...data, sign:'not-a-signature' }, 'private-secret'), false)
+  assert.equal(verifyGoGoPayFields({ ...data, sign }, 'wrong-secret'), false)
+  assert.throws(() => canonicalGoGoPayFields({ extra: ['array'] }), /type/)
+  assert.throws(() => canonicalGoGoPayFields({ 'bad&key': '1' }), /name/)
+})
+
+test('the documented pay-in creation path is never classified as a payout', () => {
+  assert.equal(GOGOPAY_PAYIN_CREATE_PATH, '/payin/unifiedorder')
+  assert.equal(assertVerifiedDepositEndpoint(
+    'https://v202509.gogopay.live' + GOGOPAY_PAYIN_CREATE_PATH,
+    [GOGOPAY_PAYIN_CREATE_PATH],
+  ), 'https://v202509.gogopay.live/payin/unifiedorder')
 })
