@@ -1492,6 +1492,7 @@ function GoGoPayAdminPanel({ initial, notify }) {
     ['Provider API URL', gateway?.prerequisites?.apiConfigured],
     ['Encrypted secret storage', gateway?.prerequisites?.encryptionReady],
     ['Merchant signing secret', gateway?.prerequisites?.signingKeyConfigured],
+    ['Local MD5 signing test', gateway?.prerequisites?.localSignatureTestPassed],
     ['Provider connection', gateway?.prerequisites?.connectionTestPassed],
     ['Signed API implementation', gateway?.prerequisites?.protocolVerified],
     ['Verified callbacks', gateway?.prerequisites?.callbacksVerified],
@@ -1533,12 +1534,14 @@ function GoGoPayAdminPanel({ initial, notify }) {
         <p>Only a provider-verified payment flow can be activated. A reachable API host does not confirm that money has been collected.</p>
         <div className="gogopay-checklist">{checks.map(([title, ok]) => <div key={title}><span className={ok ? 'gogopay-check-yes' : 'gogopay-check-no'}>{ok ? '✓' : '○'}</span><span>{title}</span><strong>{ok ? 'Ready' : 'Pending'}</strong></div>)}</div>
         <div className="gogopay-activation-actions">
-          <button type="button" className="outline-button" disabled={busy} onClick={() => send('/admin/gogopay/check', 'POST', {}, 'Connectivity test completed')}>Test API connection</button>
+          <button type="button" className="outline-button" disabled={busy} onClick={() => send('/admin/gogopay/check', 'POST', {}, 'Connectivity test completed')}>Test provider host reachability</button>
+          <button type="button" className="outline-button" disabled={busy} onClick={() => send('/admin/gogopay/signature-check', 'POST', {}, 'Local MD5 signature self-test completed')}>Test saved signing secret (offline)</button>
           <button type="button" className="primary-button" disabled={busy || !readyToActivate || gateway?.enabled} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: true }, 'Gateway activated')}>Activate GoGoPay</button>
           <button type="button" className="outline-button" disabled={busy || !(gateway?.enabled || gateway?.requestedEnabled)} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: false }, 'Gateway deactivated')}>Deactivate</button>
         </div>
         <p className="gogopay-activation-warning">Activation is locked until the provider’s verified <strong>pay-in (代收)</strong> order creation, signature rules, callback verification, payment status queries and settlement tests are implemented. The <strong>/payout/* (代付)</strong> pages are for sending money out, not customer deposits. Saving credentials does not authorize charges or wallet credits.</p>
-        {gateway?.lastConnectionTestAt && <p className="gogopay-last-test">Last check: {new Date(gateway.lastConnectionTestAt).toLocaleString('en-IN')} · {gateway.lastConnectionTestMessage}</p>}
+        {gateway?.lastConnectionTestAt && <p className="gogopay-last-test">Provider host check: {new Date(gateway.lastConnectionTestAt).toLocaleString('en-IN')} · {gateway.lastConnectionTestMessage}</p>}
+        {gateway?.lastSignatureTestAt && <p className="gogopay-last-test">Offline signing self-test: {new Date(gateway.lastSignatureTestAt).toLocaleString('en-IN')} · {gateway.lastSignatureTestMessage}</p>}
       </section>
     </div>
   </div>
