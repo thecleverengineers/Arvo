@@ -7,8 +7,8 @@ import mongoose from 'mongoose'
 import authRoutes from './routes/auth.js'
 import userRoutes from './routes/user.js'
 import adminRoutes from './routes/admin.js'
-import { ContentItem, GatewayConfiguration, PlatformSettings, Wallet } from './models.js'
-import { gogopayConfiguration } from './gogopay.js'
+import { ContentItem, PlatformSettings, Wallet } from './models.js'
+import { PROVIDER_PROTOCOL_VERIFIED } from './gogopay.js'
 import { reconcilePendingGoGoPayOrders } from './gogopay-settlement.js'
 import { originGuard } from './middleware.js'
 
@@ -71,8 +71,8 @@ async function start() {
     if (reconcileBusy) return
     reconcileBusy = true
     try {
-      const config = await GatewayConfiguration.findOne({ key: 'gogopay' }).lean()
-      if (gogopayConfiguration({ record: config }).enabled) await reconcilePendingGoGoPayOrders()
+      // Settling an existing paid order must continue even if new checkout is disabled.
+      if (PROVIDER_PROTOCOL_VERIFIED) await reconcilePendingGoGoPayOrders()
     } catch (error) {
       console.warn('[gogopay] reconciliation unavailable:', error.message)
     } finally { reconcileBusy = false }
