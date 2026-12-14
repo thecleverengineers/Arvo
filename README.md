@@ -332,3 +332,81 @@ payment gateway.
 
 The environment-stored merchant key is not exposed in source, in browser
 JavaScript, or in logs. TLS verification must remain enabled.
+
+
+## Production GoGoPay rollout — current procedure (supersedes historical progress notes)
+
+**Code readiness is not merchant activation.** The live customer-payment API,
+signing, signed callback, signed provider status query, MongoDB transactional
+wallet credit, duplicate/replay protection, and reversal-alert handling are
+implemented. Public collection is **off until a real paid onboarding payment
+has been verified**.
+
+### Administrator-controlled production onboarding
+
+1. Go to **www.voltgrow.pro → Admin → Payment Gateway**.
+2. Save the merchant ID `T814321724353187`, the fixed HTTPS GoGoPay
+   origin and the encrypted signing key; do not paste secrets into a chat.
+   Run both connectivity and local MD5 signing checks.
+3. Obtain GoGoPay's explicit approval of this merchant for live INR
+   collection and enter the **actual approval reference** in the new
+   Provider Onboarding section. The admin attestation is logged and is
+   not proof of provider settlement.
+4. Use **Open real payment checkout** in the admin. This is a REAL,
+   paid `POST /payin/unifiedorder` transaction (not a simulation).
+   Only an administrator can do this before public activation; its
+   amount is limited to INR 1,000 and the provider's configured minimum.
+5. Verify actual provider callback delivery and signed
+   `POST /payin/query` success. The backend stores one credited
+   activation order, a verified callback timestamp, the provider order
+   reference, and an ACID wallet-and-ledger posting. **Do not manually
+   set these flags**. The merchant should cross-check the settlement
+   with their GoGoPay dashboard.
+6. The admin can now click **Activate GoGoPay**, provided the two
+   network/signature checks and onboarding reference are also valid.
+   The activation API independently checks that the canary order really
+   exists, was credited and received a signed callback. Customer
+   checkout is otherwise disabled.
+
+### Fault tolerance and idempotency
+
+- Callback: `POST /api/payment-gateways/gogopay/webhook`
+  (form-urlencoded), verifies signature, merchant, order, amount and
+  pay-in status, then runs an independent provider query.
+- Customer recovery:
+  `POST /api/payment-gateways/gogopay/refresh-pending`
+  queries only the authenticated member's local pending orders at a
+  limited rate. The Wallet screen invokes it while visible.
+- Backend timer: checks pending payments and a bounded window of recent
+  credited payments. A delayed failed/reversed payment creates an
+  exception and **suspends new collections**. Existing wallet credits
+  are never silently deleted; finance must investigate.
+- Optional external scheduler:
+  `POST /api/internal/gogopay/run` with
+  `Authorization: Bearer <GOGOPAY_RECONCILE_SECRET>`. Configure
+  `GOGOPAY_RECONCILE_SECRET` securely on the backend and use a separate
+  always-on scheduler. A secret shorter than 40 characters is rejected.
+- MongoDB ACID transactions and unique indexes ensure a repeated
+  callback or query cannot credit a deposit twice. Query failure never
+  counts as payment success.
+
+### Critical hosting requirement
+
+The current Render `arvo-api` service is on the **Free** instance
+tier. It may sleep and is not adequate for a reliably always-on payment
+webhook and reconciliation worker. Move the API to an approved always-on
+plan and configure the independent scheduler **before accepting public
+deposits**. No hosting upgrade is performed automatically.
+
+### Provider documentation still to confirm
+
+The merchant-supplied PHP sample proves the pay-in POST form, signature
+canonicalization and `/payin/query` request contract. It does not
+prove the live provider callback's exact pay-in payload, supported INR
+channel, reconciliation SLAs, refund policy or settlement confirmation.
+An actual provider-approved onboarding payment and matching merchant
+statement are required; never rely on local tests alone.
+
+This application processes actual financial balances. Review applicable
+payment-provider terms, financial compliance requirements and settlement
+controls before public activation.
