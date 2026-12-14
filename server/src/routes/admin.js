@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { AuditLog, ContentItem, Deposit, InvestmentPlan, LedgerEntry, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, RewardClaim, SupportMessage, User, Wallet, Withdrawal } from '../models.js'
+import { AuditLog, ContentItem, Deposit, InvestmentPlan, LedgerEntry, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, GatewayPaymentOrder, RewardClaim, SupportMessage, User, Wallet, Withdrawal } from '../models.js'
 import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
@@ -403,6 +403,17 @@ router.put('/gogopay/config', asyncRoute(async (req, res) => {
   const config = input.data
   if (config.maxAmount < config.minAmount) return res.status(400).json({ error: 'Maximum amount must be at least the minimum amount.' })
   validateGatewayOrigin(config.apiBase)
+  // Do not strand customers who already opened a payment form. Their original
+  // merchant ID and signing key must remain valid for query/callback validation.
+  const currentGateway = await readGateway()
+  if (config.signingSecret || (currentGateway && currentGateway.merchantId !== config.merchantId)) {
+    const unsettled = await GatewayPaymentOrder.exists({
+      status: { $in: ['prepared', 'awaiting_confirmation'] },
+    })
+    if (unsettled) {
+      return res.status(409).json({ error: 'Complete or reconcile outstanding GoGoPay payments before changing the merchant ID or signing key.' })
+    }
+  }
   const values = {
     merchantId: config.merchantId, apiBase: config.apiBase,
     channel: config.channel, minAmount: config.minAmount, maxAmount: config.maxAmount,
