@@ -31,6 +31,9 @@ export function cookieOptions() {
 
 export function originGuard(req, res, next) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next()
+  // Provider webhooks are server-to-server and authenticated by signature
+  // plus independent signed pay-in query, not by a browser Origin header.
+  if (req.path === '/api/payment-gateways/gogopay/webhook' && req.method === 'POST') return next()
   const origin = req.get('origin')
   const allowed = process.env.CLIENT_ORIGIN || 'http://localhost:5173'
   if (origin && origin !== allowed) return res.status(403).json({ error: 'Request origin is not allowed.' })
