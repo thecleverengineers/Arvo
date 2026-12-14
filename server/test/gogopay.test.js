@@ -5,7 +5,7 @@ import {
   validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret,
   PROVIDER_PROTOCOL_VERIFIED, assertVerifiedDepositEndpoint,
   canonicalGoGoPayFields, signGoGoPayFields, verifyGoGoPayFields, GOGOPAY_PAYIN_CREATE_PATH,
-  prepareGoGoPayPayinOrder, parseGoGoPayPayinOrderResponse,
+  prepareGoGoPayPayinOrder, parseGoGoPayPayinOrderResponse, renderGoGoPayPayinPostForm,
   GOGOPAY_PAYIN_QUERY_PATH, GOGOPAY_PAYIN_STATUSES, prepareGoGoPayPayinQuery,
   interpretGoGoPayPayinQueryResponse, queryGoGoPayPayinOrder,
 } from '../src/gogopay.js'
@@ -75,8 +75,11 @@ test('a documented payout API cannot be selected as a customer deposit endpoint'
   ), 'https://v202509.gogopay.live/provider-verified-example')
 })
 
-test('MD5 signature uses ascending ASCII field names, trims spaces and excludes sign/empty', () => {
-  assert.equal(canonicalGoGoPayFields({ b:' 2 ', sign:'ignored', a:'1', unused:' ', nil:null }), 'a=1&b=2')
+test('MD5 signature exactly matches the supplied PHP ksort/empty() behavior', () => {
+  assert.equal(canonicalGoGoPayFields({ b:' 2 ', sign:'ignored', a:'1', unused:' ', nil:null }), 'a=1&b= 2 &unused= ')
+  // Reference vector computed with the merchant's original PHP get_sign() function.
+  assert.equal(canonicalGoGoPayFields({ b:' 2 ', a:'0', c:'3', sign:'ignored', blank:'' }), 'b= 2 &c=3')
+  assert.equal(signGoGoPayFields({ b:' 2 ', a:'0', c:'3', sign:'ignored', blank:'' }, 'secret'), '1d73e3877d64eaca179ada9b48ae24b8')
   assert.equal(signGoGoPayFields({ b:'2', a:'1', sign:'anything' }, 'secret'), '9f565ccd686cfa5dc3b06b3a89e4e3ad')
   assert.equal(signGoGoPayFields({ merchantid:'T814321724353187', timestamp:'1765690000', amount:'100.00' }, 'merchant-secret'),
     '5c9bf0363568d5e0863cbd703dec670a')
@@ -110,12 +113,20 @@ test('builds properly signed pay-in order payload with two-decimal INR total', (
   })
   assert.equal(order.total_fee, '129.95')
   assert.equal(order.customer_name, 'AliceSmith')
-  assert.equal(order.reply_type, 'URL')
+  assert.equal(Object.hasOwn(order, 'reply_type'), false, 'PHP default FORM checkout omits reply_type')
   assert.equal(order.notify_url, 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook')
   assert.equal(order.sign.length, 32)
   assert.equal(verifyGoGoPayFields(order, 'unit-test-key'), true)
   assert.equal(verifyGoGoPayFields({ ...order, total_fee:'999.95' }, 'unit-test-key'), false)
   assert.equal(Object.hasOwn(order,'signingSecret'),false)
+  const explicitUrlMode = prepareGoGoPayPayinOrder({
+    merchantId:'T814321724353187', merchantOrderNumber:'VOLTTEST123',
+    amountPaise:12995, customerName:'Alice Smith',
+    customerMobile:'9999999999', customerEmail:'alice@example.test',
+    timestamp:'1765690000', signingSecret:'unit-test-key', replyType:'URL',
+  })
+  assert.equal(explicitUrlMode.reply_type, 'URL')
+  assert.equal(verifyGoGoPayFields(explicitUrlMode, 'unit-test-key'), true)
 })
 
 test('pay-in order builder rejects invalid amount, forged callback URL, and non-English names', () => {
@@ -201,4 +212,36 @@ test('provider query is read-only, form encoded and validates signed response wi
   assert.equal(requests,1)
   assert.equal(result.classification,'successful')
   assert.equal(result.canCreditWallet,false)
+})
+
+test('PHP hosted pay-in flow is a signed, escaped HTML form POST, not an API JSON redirect', () => {
+  const order=prepareGoGoPayPayinOrder({
+    merchantId:'T814321724353187', merchantOrderNumber:'VOLTFORM123',
+    amountPaise:10000, customerName:'Alice Smith',
+    customerMobile:'9999999999', customerEmail:'alice@example.test',
+    timestamp:'1765690000', signingSecret:'unit-test-key',
+  })
+  const html=renderGoGoPayPayinPostForm(order)
+  assert.match(html, /action="https:\/\/v202509\.gogopay\.live\/payin\/unifiedorder" method="post"/)
+  assert.match(html, /name="merchantid" value="T814321724353187"/)
+  assert.match(html, /name="total_fee" value="100\.00"/)
+  assert.match(html, /name="sign" value="[a-f0-9]{32}"/)
+  assert.match(html, /gogopay-order'\)\.submit\(\)/)
+  assert.equal(html.includes('unit-test-key'), false)
+  assert.equal(html.includes('reply_type'), false)
+  assert.throws(() => renderGoGoPayPayinPostForm({ ...order, notify_url:'https://bad.example' }), /callback URL/)
+  assert.throws(() => renderGoGoPayPayinPostForm({ ...order, malicious:'bad' }), /Unexpected field/)
+})
+
+test('PHP signature whitespace is preserved while checkout HTML escapes attributes', () => {
+  const base=prepareGoGoPayPayinOrder({
+    merchantId:'T814321724353187', merchantOrderNumber:'VOLTFORM123',
+    amountPaise:10000, customerName:'Alice Smith',
+    customerMobile:'9999999999', customerEmail:'alice@example.test',
+    timestamp:'1765690000', signingSecret:'unit-test-key',
+  })
+  const fields={...base, customer_email:'a"@example.test'}
+  const html=renderGoGoPayPayinPostForm(fields)
+  assert.match(html, /a&quot;@example\.test/)
+  assert.equal(html.includes('value="a"@example.test"'), false)
 })
