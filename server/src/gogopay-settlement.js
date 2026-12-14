@@ -147,12 +147,29 @@ export async function applyVerifiedGoGoPaySettlement(orderId, report) {
     const current = await GatewayPaymentOrder.findById(orderId).session(session)
     if (!current) throw paymentError('Local payment order not found.', 404)
     const decision = settlementDecision(current, report)
-    if (decision === 'already_credited') return { state: 'credited', credited: false }
+    if (decision === 'already_credited') {
+      await GatewayPaymentOrder.updateOne({ _id: current._id },
+        { $set: { queriedAt: new Date(), lastProviderStatus: report.status } }, { session })
+      return { state: 'credited', credited: false }
+    }
     if (decision === 'review') {
       await GatewayPaymentOrder.updateOne({ _id: current._id, status: { $ne: 'review_required' } },
         { $set: { status: 'review_required', exceptionReason: 'Provider order status conflict after settlement', lastProviderStatus: report.status } }, { session })
+      // Freeze new collections if the provider reverses or contradicts an
+      // already credited order. Existing funded balances are NOT silently
+      // deducted: finance must investigate and issue any appropriate reversal.
+      if (current.status === 'credited') {
+        await GatewayConfiguration.updateOne({ key: 'gogopay', merchantId: current.merchantId },
+          { $set: {
+            requestedEnabled: false,
+            ...(current.activationCheck ? {
+              lastLiveSettlementAt: null, lastLiveSettlementOrderId: null,
+              lastLiveSettlementAmountPaise: 0, lastLivePayinCallbackAt: null,
+            } : {}),
+          } }, { session })
+      }
       await audit(session, current.userId, 'gateway.payment.review_required', 'gatewayPaymentOrder', current._id,
-        { providerStatus: report.status, reason: 'status_conflict' })
+        { providerStatus: report.status, reason: 'status_conflict', publicCheckoutFrozen: current.status === 'credited' })
       return { state: 'review_required', credited: false }
     }
     if (decision === 'failed') {
@@ -245,6 +262,34 @@ export async function reconcilePendingGoGoPayOrders({ limit = GOGOPAY_RECONCILE_
     }
   }
   return reconciled
+}
+
+// Periodically review a bounded window of already-credited payments. This is
+// independent of callbacks so missed provider reversals are raised for review.
+// Never auto-debit a user balance after a reversal; finance owns that process.
+export async function reconcileRecentCreditedGoGoPayOrders({ limit = 4 } = {}) {
+  const { record } = await getGatewayMerchant({ requireEnabled: false })
+  const stale = new Date(Date.now() - 6 * 60 * 60 * 1000)
+  const recent = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)
+  const orders = await GatewayPaymentOrder.find({
+    merchantId: record.merchantId,
+    status: 'credited',
+    creditedAt: { $gte: recent },
+    $or: [{ queriedAt: { $lte: stale } }, { queriedAt: null }],
+  }).sort({ queriedAt: 1 }).limit(Math.min(10, limit)).lean()
+  let reviewed = 0
+  for (const order of orders) {
+    try {
+      await reconcileGoGoPayOrder(order)
+      reviewed++
+    } catch (error) {
+      // Back off on provider failure without changing funds.
+      await GatewayPaymentOrder.updateOne({ _id: order._id, status: 'credited' },
+        { $set: { queriedAt: new Date() } })
+      console.warn('[gogopay] credited payment review pending:', order.merchantOrderNumber, error.message)
+    }
+  }
+  return reviewed
 }
 
 export async function handleGoGoPayCallback(fields) {
