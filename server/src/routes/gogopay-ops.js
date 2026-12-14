@@ -12,8 +12,10 @@ let running = false
 // Never expose the scheduler credential or signed gateway payloads to clients.
 export function validReconciliationCredential(presented, configured) {
   if (typeof configured !== 'string' || configured.length < 40 ||
-      typeof presented !== 'string' || presented.length !== configured.length) return false
-  return timingSafeEqual(Buffer.from(presented), Buffer.from(configured))
+      typeof presented !== 'string') return false
+  const candidate = Buffer.from(presented, 'utf8')
+  const expected = Buffer.from(configured, 'utf8')
+  return candidate.length === expected.length && timingSafeEqual(candidate, expected)
 }
 
 router.post('/run', asyncRoute(async (req, res) => {
