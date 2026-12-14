@@ -102,6 +102,9 @@ const gatewayPaymentOrderSchema = new Schema({
 }, { timestamps: true })
 gatewayPaymentOrderSchema.index({ userId: 1, requestKey: 1 }, { unique: true })
 gatewayPaymentOrderSchema.index({ status: 1, updatedAt: 1 })
+gatewayPaymentOrderSchema.index({ merchantId: 1, providerOrderNumber: 1 }, {
+  unique: true, partialFilterExpression: { providerOrderNumber: { $type: 'string', $gt: '' } },
+})
 
 const withdrawalSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
