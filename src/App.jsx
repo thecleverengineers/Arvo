@@ -1537,7 +1537,7 @@ function GoGoPayAdminPanel({ initial, notify }) {
           <button type="button" className="primary-button" disabled={busy || !readyToActivate || gateway?.enabled} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: true }, 'Gateway activated')}>Activate GoGoPay</button>
           <button type="button" className="outline-button" disabled={busy || !(gateway?.enabled || gateway?.requestedEnabled)} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: false }, 'Gateway deactivated')}>Deactivate</button>
         </div>
-        <p className="gogopay-activation-warning">Activation is locked until the provider's signed order creation, callback verification, payment status queries, and sandbox settlement tests are implemented. Saving credentials does not authorize charges or wallet credits.</p>
+        <p className="gogopay-activation-warning">Activation is locked until the provider’s verified <strong>pay-in (代收)</strong> order creation, signature rules, callback verification, payment status queries and settlement tests are implemented. The <strong>/payout/* (代付)</strong> pages are for sending money out, not customer deposits. Saving credentials does not authorize charges or wallet credits.</p>
         {gateway?.lastConnectionTestAt && <p className="gogopay-last-test">Last check: {new Date(gateway.lastConnectionTestAt).toLocaleString('en-IN')} · {gateway.lastConnectionTestMessage}</p>}
       </section>
     </div>
