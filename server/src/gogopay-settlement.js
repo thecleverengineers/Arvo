@@ -57,10 +57,19 @@ export async function getGatewayMerchant({ requireEnabled = false } = {}) {
 
 // Persistent idempotency mapping is created in the SAME transaction as the
 // visible Deposit. No browser response can make an orphaned payment order.
-export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
+export async function createGoGoPayOrder({ user, requestKey, amountPaise, activationCheck = false }) {
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(requestKey)) throw paymentError('A valid idempotency key is required.', 400)
   if (!Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > 1_000_000_000) throw paymentError('Invalid deposit amount.', 400)
-  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
+  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: !activationCheck })
+  if (activationCheck) {
+    // An administrator can personally perform one real, paid merchant-onboarding
+    // transaction before enabling deposits for everyone else.
+    if (user.role !== 'admin' || !record.providerApprovedAt || !record.providerApprovalReference ||
+        !record.lastConnectionTestOk || !record.lastSignatureTestOk) {
+      throw paymentError('Administrator onboarding and gateway checks must be completed before live verification.', 403)
+    }
+    if (amountPaise > 100_000) throw paymentError('The live verification transaction must not exceed INR 1,000.', 400)
+  }
   if (amountPaise < record.minAmount * 100 || amountPaise > record.maxAmount * 100) throw paymentError('Deposit amount exceeds the configured merchant limits.', 400)
   const mobile = String(user.mobile || '')
   const name = String(user.name || '').replace(/\s+/g, '')
@@ -72,8 +81,15 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
   const payment = await withTransaction(async session => {
     const previous = await GatewayPaymentOrder.findOne({ userId: user._id, requestKey }).session(session)
     if (previous) {
-      if (previous.amountPaise !== amountPaise) throw paymentError('The idempotency key has already been used for another amount.', 409)
+      if (previous.amountPaise !== amountPaise || Boolean(previous.activationCheck) !== activationCheck) {
+        throw paymentError('The idempotency key has already been used for a different payment.', 409)
+      }
       return previous
+    }
+    if (activationCheck && await GatewayPaymentOrder.exists({
+      activationCheck: true, status: { $in: ['prepared', 'awaiting_confirmation'] },
+    }).session(session)) {
+      throw paymentError('Finish or investigate the existing live verification payment first.', 409)
     }
     // Deliberately generated inside the transaction; uniqueness is DB enforced.
     const merchantOrderNumber = 'VG' + randomBytes(12).toString('hex').toUpperCase()
@@ -84,7 +100,7 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
     const [order] = await GatewayPaymentOrder.create([{
       userId: user._id, depositId: deposit._id, requestKey,
       merchantId: record.merchantId, merchantOrderNumber, amountPaise,
-      status: 'prepared',
+      activationCheck, status: 'prepared',
     }], { session })
     return order
   })
@@ -175,6 +191,18 @@ export async function applyVerifiedGoGoPaySettlement(orderId, report) {
       amountPaise: current.amountPaise, referenceType: 'deposit',
       referenceId: accepted._id, description: 'GoGoPay verified deposit',
     })
+    if (current.activationCheck) {
+      // A real signed query has confirmed the credited canary payment. The
+      // asynchronous callback is recorded independently when it arrives.
+      await GatewayConfiguration.updateOne({ key:'gogopay', merchantId: current.merchantId }, {
+        $set: {
+          lastLiveSettlementAt: new Date(),
+          lastLiveSettlementOrderId: current._id,
+          lastLiveSettlementAmountPaise: current.amountPaise,
+          ...(current.callbackVerifiedAt ? { lastLivePayinCallbackAt: current.callbackVerifiedAt } : {}),
+        },
+      }, { session })
+    }
     await queueFirstDepositReferralReward(session, accepted)
     await audit(session, current.userId, 'gateway.payment.credited', 'deposit', accepted._id,
       { merchantOrderNumber: current.merchantOrderNumber, providerOrderNumber: report.providerOrderNumber, amountPaise: current.amountPaise })
@@ -225,7 +253,18 @@ export async function handleGoGoPayCallback(fields) {
   if (!order) throw paymentError('Unknown payment order.', 404)
   const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: false })
   verifyGoGoPayPayinCallback(fields, { merchantId: record.merchantId, signingSecret, order })
-  await GatewayPaymentOrder.updateOne({ _id: order._id }, { $set: { callbackVerifiedAt: new Date() } })
+  const confirmedAt = new Date()
+  await GatewayPaymentOrder.updateOne({ _id: order._id },
+    { $set: { callbackVerifiedAt: confirmedAt } })
   // Do not trust a callback alone: signed independent query confirms settlement.
-  return reconcileGoGoPayOrder(order)
+  const result = await reconcileGoGoPayOrder(order)
+  if (order.activationCheck && result.state === 'credited') {
+    // If the query settled the canary before its delayed callback, record
+    // actual callback delivery only after a subsequent signed query succeeds.
+    await GatewayConfiguration.updateOne({
+      key:'gogopay', merchantId: order.merchantId,
+      lastLiveSettlementOrderId: order._id,
+    }, { $set: { lastLivePayinCallbackAt: confirmedAt } })
+  }
+  return result
 }
