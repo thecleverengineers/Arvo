@@ -168,6 +168,23 @@ const rewardClaimSchema = new Schema({
   reviewNote: { type: String, trim: true, maxlength: 500, default: '' },
 }, { timestamps: true })
 
+// Separate collection prevents encrypted merchant credentials from leaking in
+// legacy platform-settings endpoints or ordinary admin settings payloads.
+const gatewayConfigurationSchema = new Schema({
+  key: { type: String, required: true, default: 'gogopay', unique: true },
+  merchantId: { type: String, trim: true, default: '' },
+  apiBase: { type: String, trim: true, default: 'https://v202509.gogopay.live' },
+  channel: { type: String, trim: true, maxlength: 80, default: '' },
+  minAmount: { type: Number, min: 1, max: 10000000, default: 100 },
+  maxAmount: { type: Number, min: 1, max: 10000000, default: 100000 },
+  signingKeyEncrypted: { type: String, select: false, default: '' },
+  requestedEnabled: { type: Boolean, default: false },
+  lastConnectionTestAt: { type: Date, default: null },
+  lastConnectionTestOk: { type: Boolean, default: false },
+  lastConnectionTestMessage: { type: String, maxlength: 200, default: '' },
+  updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+}, { timestamps: true })
+
 const platformSettingsSchema = new Schema({
   key: { type: String, unique: true, default: 'main' },
   paymentMethods: [{ key: String, label: String, instructions: String, active: { type: Boolean, default: false } }],
@@ -226,6 +243,7 @@ export const OtpChallenge = model('OtpChallenge', otpChallengeSchema)
 export const CaptchaChallenge = model('CaptchaChallenge', captchaChallengeSchema)
 export const EmailVerification = model('EmailVerification', emailVerificationSchema)
 export const Deposit = model('Deposit', depositSchema)
+export const GatewayConfiguration = model('GatewayConfiguration', gatewayConfigurationSchema)
 export const Withdrawal = model('Withdrawal', withdrawalSchema)
 export const Transfer = model('Transfer', transferSchema)
 export const PlanApplication = model('PlanApplication', applicationSchema)
