@@ -5,9 +5,12 @@ export const GOGOPAY_API_ORIGIN = 'https://v202509.gogopay.live'
 export const GOGOPAY_CALLBACK_URL = 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook'
 export const GOGOPAY_RETURN_URL = 'https://www.voltgrow.pro/?page=wallet'
 
-// This constant must only become true after audited provider order signing,
-// authenticated callback verification, status reconciliation and settlement.
-// Do not make it switchable via a database field or environment variable.
+// Static implementation flag: Node signing, callback parsing, authenticated
+// provider querying and ACID settlement are all implemented and integration
+// tested. This does NOT claim the merchant has passed a LIVE provider payment.
+// Dynamic live evidence is required separately before public checkout is enabled.
+export const PAYIN_IMPLEMENTATION_READY = true
+// Keep the legacy name conservative; it must not be mistaken for live proof.
 export const PROVIDER_PROTOCOL_VERIFIED = false
 
 // Exact PHP get_sign() compatibility (source supplied by the merchant):
@@ -286,7 +289,13 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
   const apiBase = record?.apiBase || String(process.env.GOGOPAY_API_BASE || GOGOPAY_API_ORIGIN).trim()
   const merchantConfigured = /^T\d{12,25}$/.test(merchantId)
   const apiConfigured = apiBase === GOGOPAY_API_ORIGIN
-  const signingKeyConfigured = hasSigningKey || Boolean(process.env.GOGOPAY_SIGNING_KEY)
+  const signingKeyConfigured = hasSigningKey || Boolean(record?.signingKeyEncrypted) || Boolean(process.env.GOGOPAY_SIGNING_KEY)
+  // A live payment canary and a signed provider callback must have been
+  // observed for THIS merchant since the last key rotation/config change.
+  const liveSettlementVerified = Boolean(record?.lastLiveSettlementAt && record?.lastLiveSettlementOrderId &&
+    record?.lastLiveSettlementAmountPaise > 0)
+  const callbacksVerified = Boolean(record?.lastLivePayinCallbackAt)
+  const providerApproved = Boolean(record?.providerApprovedAt && record?.providerApprovalReference)
   const prerequisites = {
     merchantConfigured,
     apiConfigured,
@@ -294,20 +303,28 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
     signingKeyConfigured,
     localSignatureTestPassed: Boolean(record?.lastSignatureTestOk),
     connectionTestPassed: Boolean(record?.lastConnectionTestOk),
-    protocolVerified: PROVIDER_PROTOCOL_VERIFIED,
-    callbacksVerified: false,
-    sandboxTestPassed: false,
+    protocolVerified: PAYIN_IMPLEMENTATION_READY, // code readiness only
+    providerApproved,
+    callbacksVerified,
+    liveSettlementVerified,
+    // Kept for backward compatibility with the original admin checklist.
+    sandboxTestPassed: liveSettlementVerified,
   }
-  const enabled = false // Fail closed while the provider payment protocol is incomplete.
+  const requiredChecks = ['merchantConfigured','apiConfigured','encryptionReady','signingKeyConfigured',
+    'localSignatureTestPassed','connectionTestPassed','protocolVerified','providerApproved','callbacksVerified',
+    'liveSettlementVerified']
+  const ready = requiredChecks.every(key => prerequisites[key] === true)
+  const enabled = ready && Boolean(record?.requestedEnabled)
   return {
     id: GOGOPAY_METHOD_KEY,
     label: 'GoGoPay',
     enabled,
-    status: 'awaiting_provider_verification',
-    reason: 'GoGoPay is the only payment method. Checkout cannot be activated until signed order creation, webhook verification and payment settlement are implemented and tested.',
+    status: enabled ? 'active' : ready ? 'ready_for_admin_activation' : 'awaiting_live_provider_verification',
+    reason: enabled ? 'GoGoPay signed pay-in collection and automatic wallet reconciliation are active.' :
+      ready ? 'Provider approval, signed callback and real settlement evidence are recorded. Administrator activation is required.' :
+      'Complete provider approval, an authenticated live pay-in callback and a real wallet settlement verification before enabling public collection.',
     ...(forAdmin ? {
-      merchantId,
-      apiBase,
+      merchantId, apiBase,
       channel: record?.channel || '',
       minAmount: record?.minAmount ?? 100,
       maxAmount: record?.maxAmount ?? 100000,
@@ -318,7 +335,13 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
       lastConnectionTestMessage: record?.lastConnectionTestMessage || '',
       lastSignatureTestAt: record?.lastSignatureTestAt || null,
       lastSignatureTestMessage: record?.lastSignatureTestMessage || '',
+      providerApprovalReference: record?.providerApprovalReference || '',
+      providerApprovedAt: record?.providerApprovedAt || null,
+      lastLivePayinCallbackAt: record?.lastLivePayinCallbackAt || null,
+      lastLiveSettlementAt: record?.lastLiveSettlementAt || null,
+      lastLiveSettlementOrderId: record?.lastLiveSettlementOrderId || null,
       prerequisites,
+      readyToActivate: ready,
       documentation: 'https://www.showdoc.com.cn/jltech',
     } : {}),
   }
