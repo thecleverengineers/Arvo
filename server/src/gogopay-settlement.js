@@ -183,7 +183,7 @@ export async function applyVerifiedGoGoPaySettlement(orderId, report) {
 }
 
 export async function reconcileGoGoPayOrder(order, { signedQuery = queryGoGoPayPayinOrder } = {}) {
-  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
+  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: false })
   if (order.merchantId !== record.merchantId) throw paymentError('Order belongs to another gateway merchant.')
   const report = await signedQuery({
     merchantId: order.merchantId,
@@ -195,7 +195,7 @@ export async function reconcileGoGoPayOrder(order, { signedQuery = queryGoGoPayP
 }
 
 export async function reconcilePendingGoGoPayOrders({ limit = GOGOPAY_RECONCILE_BATCH } = {}) {
-  const { record } = await getGatewayMerchant({ requireEnabled: true })
+  const { record } = await getGatewayMerchant({ requireEnabled: false })
   const cutoff = new Date(Date.now() - 30 * 1000)
   const due = await GatewayPaymentOrder.find({
     merchantId: record.merchantId, status: { $in: ['prepared', 'awaiting_confirmation'] },
@@ -223,7 +223,7 @@ export async function handleGoGoPayCallback(fields) {
   if (!fields || typeof fields.out_trade_no !== 'string') throw paymentError('Missing merchant order reference.', 400)
   const order = await GatewayPaymentOrder.findOne({ merchantOrderNumber: fields.out_trade_no })
   if (!order) throw paymentError('Unknown payment order.', 404)
-  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
+  const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: false })
   verifyGoGoPayPayinCallback(fields, { merchantId: record.merchantId, signingSecret, order })
   await GatewayPaymentOrder.updateOne({ _id: order._id }, { $set: { callbackVerifiedAt: new Date() } })
   // Do not trust a callback alone: signed independent query confirms settlement.
