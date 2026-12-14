@@ -6,6 +6,8 @@ import {
   PROVIDER_PROTOCOL_VERIFIED, assertVerifiedDepositEndpoint,
   canonicalGoGoPayFields, signGoGoPayFields, verifyGoGoPayFields, GOGOPAY_PAYIN_CREATE_PATH,
   prepareGoGoPayPayinOrder, parseGoGoPayPayinOrderResponse,
+  GOGOPAY_PAYIN_QUERY_PATH, GOGOPAY_PAYIN_STATUSES, prepareGoGoPayPayinQuery,
+  interpretGoGoPayPayinQueryResponse, queryGoGoPayPayinOrder,
 } from '../src/gogopay.js'
 
 test('GoGoPay is the only reserved deposit method', () => {
@@ -137,4 +139,66 @@ test('provider order response parser accepts HTTPS checkout but does not conflat
   assert.equal(Object.hasOwn(reply,'paid'), false)
   assert.throws(()=>parseGoGoPayPayinOrderResponse({code:1}),/did not succeed/)
   assert.throws(()=>parseGoGoPayPayinOrderResponse({code:0,data:{url:'javascript:alert(1)'}}),/HTTPS/)
+})
+
+test('signed collection query uses the documented form parameters and never payout APIs', () => {
+  const args={ merchantId:'T814321724353187', merchantOrderNumber:'VOLTPAY1234', timestamp:'1765690000', signingSecret:'example-key' }
+  const query=prepareGoGoPayPayinQuery(args)
+  assert.equal(GOGOPAY_PAYIN_QUERY_PATH, '/payin/query')
+  assert.deepEqual(Object.keys(query), ['merchantid','out_trade_no','timestamp','sign'])
+  assert.equal(verifyGoGoPayFields(query,args.signingSecret),true)
+  assert.deepEqual(GOGOPAY_PAYIN_STATUSES, {payin_ing:'pending',payin_success:'successful',payin_fail:'failed'})
+})
+
+test('all three signed pay-in statuses classify correctly without crediting wallets', () => {
+  const args={merchantId:'T814321724353187',merchantOrderNumber:'VOLTPAY1234',signingSecret:'example-key',expectedAmountPaise:1000}
+  for(const [status,expected] of Object.entries(GOGOPAY_PAYIN_STATUSES)){
+    const payload={merchantid:args.merchantId,out_trade_no:args.merchantOrderNumber,
+      order_number:'S160820402422',total_fee:'10.00',poundage:'2.20',
+      account_fee:'7.80',utr:'test-utr',status}
+    const response={code:0,data:{...payload,sign:signGoGoPayFields(payload,args.signingSecret)}}
+    const result=interpretGoGoPayPayinQueryResponse(response,args)
+    assert.equal(result.classification,expected)
+    assert.equal(result.canCreditWallet,false)
+    assert.equal(result.signatureVerified,true)
+    assert.equal(result.amountPaise,1000)
+  }
+})
+
+test('collection query refuses invalid signatures, merchant IDs, order numbers, and amount mismatches', () => {
+  const args={merchantId:'T814321724353187',merchantOrderNumber:'VOLTPAY1234',signingSecret:'example-key',expectedAmountPaise:1000}
+  const payload={merchantid:args.merchantId,out_trade_no:args.merchantOrderNumber,
+    order_number:'S160820402422',total_fee:'10.00',status:'payin_success'}
+  const sign=signGoGoPayFields(payload,args.signingSecret)
+  const verify=(data)=>interpretGoGoPayPayinQueryResponse({code:0,data},args)
+  assert.throws(()=>verify({...payload,sign:'00000000000000000000000000000000'}),/signature/)
+  assert.throws(()=>verify({...payload,sign,total_fee:'20.00'}),/signature/)
+  assert.throws(()=>verify({...payload,sign,merchantid:'T999999999999999'}),/signature/)
+  assert.throws(()=>verify({...payload,sign,status:'payout_success'}),/signature/)
+  assert.throws(()=>verify({...payload,sign:signGoGoPayFields({...payload,total_fee:'20.00'},args.signingSecret),total_fee:'20.00'}),/amount/)
+  assert.throws(()=>verify({...payload,sign:signGoGoPayFields({...payload,status:'payout_success'},args.signingSecret),status:'payout_success'}),/Unrecognized/)
+  assert.throws(()=>interpretGoGoPayPayinQueryResponse({code:1,data:{...payload,sign}},args),/unsuccessful/)
+})
+
+test('provider query is read-only, form encoded and validates signed response without settling money', async () => {
+  const args={merchantId:'T814321724353187',merchantOrderNumber:'VOLTPAY1234',signingSecret:'example-key',expectedAmountPaise:1000}
+  const payload={merchantid:args.merchantId,out_trade_no:args.merchantOrderNumber,
+    order_number:'S160820402422',total_fee:'10.00',status:'payin_success'}
+  let requests=0
+  const fetchImpl=async (endpoint, options)=>{
+    requests+=1
+    assert.equal(endpoint,'https://v202509.gogopay.live/payin/query')
+    assert.equal(options.method,'POST')
+    assert.equal(options.redirect,'error')
+    assert.equal(options.headers['Content-Type'],'application/x-www-form-urlencoded')
+    const form=new URLSearchParams(options.body)
+    assert.equal(form.get('merchantid'),args.merchantId)
+    assert.equal(form.get('out_trade_no'),args.merchantOrderNumber)
+    assert.equal(verifyGoGoPayFields(Object.fromEntries(form),args.signingSecret),true)
+    return {ok:true,text:async()=>JSON.stringify({code:0,data:{...payload,sign:signGoGoPayFields(payload,args.signingSecret)}})}
+  }
+  const result=await queryGoGoPayPayinOrder({...args,fetchImpl})
+  assert.equal(requests,1)
+  assert.equal(result.classification,'successful')
+  assert.equal(result.canCreditWallet,false)
 })
