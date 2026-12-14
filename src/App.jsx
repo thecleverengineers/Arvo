@@ -80,7 +80,7 @@ function adminTabFromLocation() {
 function pageFromLocation() {
   const route = new URLSearchParams(window.location.search).get('page')
   if (route === 'admin') return 'Admin'
-  return ({ login: 'Login', register: 'Register', 'password-reset': 'PasswordReset' }[route] || 'Home')
+  return ({ login: 'Login', register: 'Register', wallet: 'Wallet', 'password-reset': 'PasswordReset' }[route] || 'Home')
 }
 
 function App() {
@@ -151,6 +151,29 @@ function App() {
   }, [])
 
   useEffect(() => { if (user) loadAccountData(); else { setWallet(null); setReferrals(null) } }, [user?.id])
+
+  // Wallet balances/ledger reflect verified provider deposits automatically
+  // when customers return from the hosted payment form.
+  useEffect(() => {
+    if (!user?.id || page !== 'Wallet') return undefined
+    let active = true
+    const poll = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const response = await api('/wallet')
+        if (active) setWallet(response)
+      } catch { /* Keep last known wallet while network is unavailable. */ }
+    }
+    const timer = window.setInterval(poll, 12_000)
+    const onFocus = () => { void poll() }
+    window.addEventListener('focus', onFocus)
+    void poll()
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [user?.id, page])
 
   // Listen for real activity for both members and admins, including other open tabs.
   useEffect(() => {
@@ -776,7 +799,7 @@ function WalletPage({ wallet, onAction, onIncome, notify }) {
   const account = wallet?.wallet || { availablePaise: 0, investedPaise: 0, reservedPaise: 0 }
   const deposits = wallet?.deposits || []
   const withdrawals = wallet?.withdrawals || []
-  return <><PageHeading eyebrow="YOUR MONEY, IN ONE PLACE" title="Wallet" subtitle="Track approved credits, transfer requests and wallet activity." action={<button className="secondary-button" onClick={() => onAction('deposit')}>+ Deposit with GoGoPay</button>}/><section className="wallet-overview"><div className="wallet-main-balance"><span className="eyebrow">AVAILABLE BALANCE</span><strong>{formatINR(account.availablePaise, true)}</strong><p>Only approved credits appear as available balance.</p><div className="wallet-actions"><button className="primary-button" onClick={() => onAction('deposit')}><Icon name="arrowDown" size={17}/> GoGoPay deposit</button><button className="outline-button" onClick={() => onAction('transfer')}><Icon name="swap" size={17}/> Transfer</button><button className="outline-button" onClick={() => onAction('withdrawal')}><Icon name="arrowUp" size={17}/> Withdraw</button></div></div><div className="wallet-mini"><div><span className="eyebrow">INVESTED</span><strong>{formatINR(account.investedPaise, true)}</strong></div><div><span className="eyebrow">RESERVED FOR WITHDRAWALS</span><strong className="accent-text">{formatINR(account.reservedPaise, true)}</strong></div></div></section><section className="section-block"><div className="section-heading"><div><span className="eyebrow">ACCOUNT HISTORY</span><h2>Transactions</h2></div><button className="inline-link" onClick={onIncome}>Income details <Icon name="chevron" size={14}/></button></div>{wallet?.transactions?.length ? <TransactionList items={wallet.transactions}/> : <EmptyState title="No transactions yet" description="Approved deposits, transfers and plan applications will be listed here."/>}</section><section className="section-block"><div className="section-heading"><div><span className="eyebrow">REQUEST TRACKING</span><h2>Deposits and withdrawals</h2></div></div><div className="request-list">{[...deposits.map((item) => ({ ...item, type: 'Deposit' })), ...withdrawals.map((item) => ({ ...item, type: 'Withdrawal' }))].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map((item) => <div className="request-row" key={`${item.type}-${item._id}`}><div><strong>{item.type} · {formatINR(item.amountPaise, true)}</strong><span>{new Date(item.createdAt).toLocaleString()}</span>{item.type === 'Withdrawal' && (item.payoutDetails || item.payoutAddress) && <span className="payout-destination">{item.payoutMethod || 'Payout details'} · {item.payoutDetails || item.payoutAddress}</span>}{item.type === 'Withdrawal' && item.payoutNote && <span>{item.payoutNote}</span>}</div><StatusPill status={item.status}/></div>)}</div></section><section className="section-block"><div className="section-heading"><div><span className="eyebrow">INVESTMENT TRACKING</span><h2>Plan applications</h2></div></div>{wallet?.planApplications?.length ? <div className="request-list">{wallet.planApplications.map((item) => <div className="request-row" key={item._id}><div><strong>{item.planName} · {formatINR(item.amountPaise, true)}</strong><span>Submitted {new Date(item.createdAt).toLocaleString()}</span></div><StatusPill status={item.status}/></div>)}</div> : <EmptyState title="No plan applications yet" description="Requests and administrator decisions will be shown here."/>}</section><div className="demo-note"><span className="demo-mark">i</span><span>Deposits are credited only after an administrator confirms the external payment reference. Withdrawal payout is manually handled after review.</span></div></>
+  return <><PageHeading eyebrow="YOUR MONEY, IN ONE PLACE" title="Wallet" subtitle="Track approved credits, transfer requests and wallet activity." action={<button className="secondary-button" onClick={() => onAction('deposit')}>+ Deposit with GoGoPay</button>}/><section className="wallet-overview"><div className="wallet-main-balance"><span className="eyebrow">AVAILABLE BALANCE</span><strong>{formatINR(account.availablePaise, true)}</strong><p>Only approved credits appear as available balance.</p><div className="wallet-actions"><button className="primary-button" onClick={() => onAction('deposit')}><Icon name="arrowDown" size={17}/> GoGoPay deposit</button><button className="outline-button" onClick={() => onAction('transfer')}><Icon name="swap" size={17}/> Transfer</button><button className="outline-button" onClick={() => onAction('withdrawal')}><Icon name="arrowUp" size={17}/> Withdraw</button></div></div><div className="wallet-mini"><div><span className="eyebrow">INVESTED</span><strong>{formatINR(account.investedPaise, true)}</strong></div><div><span className="eyebrow">RESERVED FOR WITHDRAWALS</span><strong className="accent-text">{formatINR(account.reservedPaise, true)}</strong></div></div></section><section className="section-block"><div className="section-heading"><div><span className="eyebrow">ACCOUNT HISTORY</span><h2>Transactions</h2></div><button className="inline-link" onClick={onIncome}>Income details <Icon name="chevron" size={14}/></button></div>{wallet?.transactions?.length ? <TransactionList items={wallet.transactions}/> : <EmptyState title="No transactions yet" description="Approved deposits, transfers and plan applications will be listed here."/>}</section><section className="section-block"><div className="section-heading"><div><span className="eyebrow">REQUEST TRACKING</span><h2>Deposits and withdrawals</h2></div></div><div className="request-list">{[...deposits.map((item) => ({ ...item, type: 'Deposit' })), ...withdrawals.map((item) => ({ ...item, type: 'Withdrawal' }))].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map((item) => <div className="request-row" key={`${item.type}-${item._id}`}><div><strong>{item.type} · {formatINR(item.amountPaise, true)}</strong><span>{new Date(item.createdAt).toLocaleString()}</span>{item.type === 'Withdrawal' && (item.payoutDetails || item.payoutAddress) && <span className="payout-destination">{item.payoutMethod || 'Payout details'} · {item.payoutDetails || item.payoutAddress}</span>}{item.type === 'Withdrawal' && item.payoutNote && <span>{item.payoutNote}</span>}</div><StatusPill status={item.status}/></div>)}</div></section><section className="section-block"><div className="section-heading"><div><span className="eyebrow">INVESTMENT TRACKING</span><h2>Plan applications</h2></div></div>{wallet?.planApplications?.length ? <div className="request-list">{wallet.planApplications.map((item) => <div className="request-row" key={item._id}><div><strong>{item.planName} · {formatINR(item.amountPaise, true)}</strong><span>Submitted {new Date(item.createdAt).toLocaleString()}</span></div><StatusPill status={item.status}/></div>)}</div> : <EmptyState title="No plan applications yet" description="Requests and administrator decisions will be shown here."/>}</section><div className="demo-note"><span className="demo-mark">i</span><span>GoGoPay deposits are credited automatically only after the provider's signed payment status is verified and the transaction is securely recorded. Pending payments do not increase your balance. Withdrawals remain subject to review.</span></div></>
 }
 
 function TransactionList({ items }) {
