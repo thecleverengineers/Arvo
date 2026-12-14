@@ -10,26 +10,30 @@ export const GOGOPAY_RETURN_URL = 'https://www.voltgrow.pro/?page=wallet'
 // Do not make it switchable via a database field or environment variable.
 export const PROVIDER_PROTOCOL_VERIFIED = false
 
-// Documented GoGoPay MD5 signature format (Signature Algorithm screenshot):
-// 1. Trim each key/value and drop empty values and the 'sign' field.
-// 2. Sort parameter names by ascending ASCII (JS lexical order for ASCII keys).
-// 3. Join as key1=value1&key2=value2, append &key=<merchant secret>.
-// 4. Compute UTF-8 MD5, return lowercase hexadecimal.
-// No real payment is initiated by any of these pure functions.
+// Exact PHP get_sign() compatibility (source supplied by the merchant):
+// 1. unset($parameter['sign']); ksort($parameter).
+// 2. Include key=value& only when !empty(value). PHP empty() skips 0, false,
+//    null, '' and the string '0'; it does NOT trim or encode other values.
+// 3. Append key=<merchant signing secret>, then lowercase MD5.
+// The server must validate/normalize outgoing fields BEFORE signing them.
+// Incoming signatures must use the exact unmodified provider field values.
+// These pure functions never initiate a payment or change a wallet.
 export function canonicalGoGoPayFields(fields) {
   if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.getPrototypeOf(fields) !== Object.prototype) {
     throw new TypeError('Signature fields must be a plain object.')
   }
   const pairs = []
   for (const [rawKey, rawValue] of Object.entries(fields)) {
-    const key = rawKey.trim()
+    const key = rawKey
     if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(key)) throw new TypeError('Invalid gateway signature parameter name.')
     if (key === 'sign') continue
     if (rawValue === undefined || rawValue === null) continue
     if (!['string','number','boolean'].includes(typeof rawValue)) throw new TypeError('Invalid gateway signature parameter type.')
-    const value = String(rawValue).trim()
-    if (!value) continue
-    if (key.includes('&') || value.includes('&')) throw new TypeError('Ambiguous gateway signature parameter.')
+    // PHP empty('0') is true; JavaScript Boolean('0') is true. Match PHP.
+    if (rawValue === false || rawValue === 0 || rawValue === '0') continue
+    const value = String(rawValue)
+    if (value === '') continue
+    if (value.includes('&')) throw new TypeError('Ambiguous gateway signature parameter.')
     pairs.push([key, value])
   }
   pairs.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
@@ -37,7 +41,7 @@ export function canonicalGoGoPayFields(fields) {
 }
 
 export function signGoGoPayFields(fields, secret) {
-  if (typeof secret !== 'string' || !secret.trim()) throw new TypeError('A merchant signing secret is required.')
+  if (typeof secret !== 'string' || secret.length === 0) throw new TypeError('A merchant signing secret is required.')
   const canonical = canonicalGoGoPayFields(fields)
   if (!canonical) throw new TypeError('No signable gateway parameters supplied.')
   return createHash('md5').update(`${canonical}&key=${secret}`, 'utf8').digest('hex')
@@ -55,7 +59,7 @@ export function verifyGoGoPayFields(fields, secret) {
 export function prepareGoGoPayPayinOrder({
   merchantId, merchantOrderNumber, amountPaise, customerName,
   customerMobile, customerEmail, timestamp, signingSecret,
-  notifyUrl = GOGOPAY_CALLBACK_URL, replyType = 'URL',
+  notifyUrl = GOGOPAY_CALLBACK_URL, replyType = 'FORM',
 }) {
   const value = (input) => String(input || '').trim()
   if (!/^T\d{12,25}$/.test(value(merchantId))) throw new TypeError('Invalid merchant ID.')
@@ -69,19 +73,56 @@ export function prepareGoGoPayPayinOrder({
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value(customerEmail))) throw new TypeError('Invalid customer email.')
   if (!/^\d{10,13}$/.test(value(timestamp))) throw new TypeError('Provider timestamp must be supplied explicitly for this verified request.')
   if (notifyUrl !== GOGOPAY_CALLBACK_URL) throw new TypeError('Callback URL must be the canonical VoltGrow gateway endpoint.')
-  if (replyType !== 'URL') throw new TypeError('The hosted URL response mode is required.')
+  if (replyType !== 'URL' && replyType !== 'FORM') throw new TypeError('Unsupported GoGoPay checkout response mode.')
   const request = {
     merchantid: value(merchantId),
     out_trade_no: value(merchantOrderNumber),
     total_fee: (amountPaise / 100).toFixed(2),
     notify_url: notifyUrl,
-    reply_type: replyType,
+    // PHP get_form_post() uses the default FORM mode and omits reply_type.
+    ...(replyType === 'URL' ? { reply_type: 'URL' } : {}),
     timestamp: value(timestamp),
     customer_name: name,
     customer_mobile: value(customerMobile),
     customer_email: value(customerEmail),
   }
   return { ...request, sign: signGoGoPayFields(request, signingSecret) }
+}
+
+// Build exactly the form that the PHP get_form_post() example would submit.
+// This is only a formatter for a signed pay-in payload. A real response MUST
+// be created from a persisted order under an authenticated, tested gateway;
+// never serve this output while the deployment-level activation gate is closed.
+export function renderGoGoPayPayinPostForm(fields) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
+    throw new TypeError('Expected a signed GoGoPay request object.')
+  }
+  const required = [
+    'merchantid','out_trade_no','total_fee','notify_url','timestamp',
+    'customer_name','customer_mobile','customer_email','sign',
+  ]
+  const allowed = new Set([...required, 'reply_type'])
+  if (Object.keys(fields).some((name) => !allowed.has(name))) {
+    throw new TypeError('Unexpected field in GoGoPay checkout form.')
+  }
+  for (const key of required) {
+    if (typeof fields[key] !== 'string' || !fields[key]) {
+      throw new TypeError(`Required checkout field ${key} is missing.`)
+    }
+  }
+  if (!/^[a-f0-9]{32}$/i.test(fields.sign)) throw new TypeError('Invalid payment signature.')
+  if (fields.notify_url !== GOGOPAY_CALLBACK_URL) throw new TypeError('Unexpected callback URL.')
+  const endpoint = assertVerifiedDepositEndpoint(
+    GOGOPAY_API_ORIGIN + GOGOPAY_PAYIN_CREATE_PATH,
+    [GOGOPAY_PAYIN_CREATE_PATH],
+  )
+  const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char])
+  const inputs = Object.entries(fields)
+    .map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`)
+    .join('')
+  return `<!doctype html><html lang="en"><meta charset="UTF-8"><title>Continue to GoGoPay</title><body><form id="gogopay-order" action="${endpoint}" method="post">${inputs}<noscript><button type="submit">Continue to GoGoPay</button></noscript></form><script>document.getElementById('gogopay-order').submit()</script></body></html>`
 }
 
 export function parseGoGoPayPayinOrderResponse(response, { allowedCheckoutHosts = [] } = {}) {
