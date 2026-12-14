@@ -241,3 +241,35 @@ The screenshots above are **not** the pay-in callback specification.
 Real checkout remains disabled until authenticated callback processing,
 idempotent atomic wallet settlement, reversal handling, and provider-approved
 test payments are fully implemented and validated.
+
+
+### Compatibility corrections from GoGoPay PHP sample
+
+The merchant-provided PHP integration source is the reference for the following
+behavior, which is now covered by automated test vectors:
+
+1. `get_sign()` removes the `sign` property, calls `ksort()`, skips
+   `empty()` values (including `"0"`), and signs the remaining
+   exact `key=value&` pairs plus `key=<secret>` using **lowercase MD5**.
+   The PHP code does not trim values inside the signer, so the Node signer
+   preserves supplied bytes; form preparation sanitizes outgoing data
+   separately. The secret stays on the backend.
+2. `get_form_post()` submits a browser **POST HTML form** to
+   `/payin/unifiedorder`. `reply_type` is omitted for the default
+   FORM submission, matching the PHP example. Explicit URL mode remains
+   available as a separate documented option, not the default. The
+   `renderGoGoPayPayinPostForm()` helper escapes HTML attributes and uses
+   a fixed provider endpoint; it is **not yet exposed to customers**.
+3. `get_curl_post()` submits application/x-www-form-urlencoded form data
+   server-to-server to `/payin/query`. The provided PHP source also
+   demonstrates `/payout/*` endpoints, but these must **not** be used for
+   customer deposits.
+4. The sample disables SSL certificate and host verification in cURL.
+   VoltGrow **does not** reproduce that unsafe behavior; Node fetch
+   retains HTTPS certificate validation.
+
+This clarifies request construction but does not describe the provider's
+authenticated **pay-in webhook** or prove real settlement. Live
+activation and automatic wallet credit remain disabled until provider
+callback format, atomic idempotent settlement, dispute handling and approved
+test payments are verified.
