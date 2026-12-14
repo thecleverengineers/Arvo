@@ -213,3 +213,31 @@ merchant-supplied live test or sandbox access, provider signature acceptance
 verification, safe one-time wallet settlement and dispute/reversal handling.
 No payout API is used for recharge. `PROVIDER_PROTOCOL_VERIFIED=false` and
 the checkout/activation endpoints intentionally remain closed.
+
+
+### Verified collection-query documentation (user screenshots)
+
+The provided **Collection and Inquiry** pages show:
+
+- POST form `https://v202509.gogopay.live/payin/query`.
+- Required signed request fields `merchantid`, `out_trade_no`, `timestamp`, `sign`.
+- Query result `code: 0` means the **query request succeeded**, not that a payment settled.
+- Signed `data.status` values are `payin_ing` (pending),
+  `payin_success` (successful), and `payin_fail` (failed).
+- Signed response identifiers include `merchantid`, `out_trade_no`,
+  `order_number`, `total_fee` and `sign`. `total_fee` is the amount
+  actually paid by the customer and must match the local expected order.
+
+An admin-only, **read-only** `POST /api/admin/gogopay/query` diagnostic
+accepts `{ "merchantOrderNumber": "...", "expectedAmount": "100.00" }`
+and sends a signed form request to the fixed provider endpoint. It rejects
+unsigned/tampered response data, mismatching merchant/order IDs, unknown
+statuses, invalid amounts, and amount mismatch. It returns a sanitized
+diagnostic, records a safe audit event and **never credits wallets**.
+Admin → Payment Gateway includes a form for querying an authorized existing
+provider order.
+
+The screenshots above are **not** the pay-in callback specification.
+Real checkout remains disabled until authenticated callback processing,
+idempotent atomic wallet settlement, reversal handling, and provider-approved
+test payments are fully implemented and validated.
