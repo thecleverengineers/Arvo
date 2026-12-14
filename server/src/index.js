@@ -7,7 +7,9 @@ import mongoose from 'mongoose'
 import authRoutes from './routes/auth.js'
 import userRoutes from './routes/user.js'
 import adminRoutes from './routes/admin.js'
-import { ContentItem, PlatformSettings, Wallet } from './models.js'
+import { ContentItem, GatewayConfiguration, PlatformSettings, Wallet } from './models.js'
+import { gogopayConfiguration } from './gogopay.js'
+import { reconcilePendingGoGoPayOrders } from './gogopay-settlement.js'
 import { originGuard } from './middleware.js'
 
 const app = express()
@@ -19,6 +21,10 @@ app.set('trust proxy', process.env.NODE_ENV === 'production' ? 1 : false)
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }))
 app.use(cors({ origin: clientOrigin, credentials: true, methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }))
 app.use(express.json({ limit: '700kb' }))
+// GoGoPay signs form fields. Apply a narrow parser only to its callback,
+// preserve each value as submitted, and reject oversized notification bodies.
+app.use('/api/payment-gateways/gogopay/webhook',
+  express.urlencoded({ extended: false, limit: '16kb', parameterLimit: 30 }))
 app.use(cookieParser())
 app.use(originGuard)
 
@@ -57,6 +63,21 @@ async function start() {
     { $set: { title: 'Welcome to VoltGrow', body: 'Explore your VoltGrow account, plans and latest updates.', 'metadata.eyebrow': 'VOLTGROW · LATEST NEWS' } },
   )
   app.listen(port, () => console.log(`VoltGrow API listening on port ${port}`))
+  // A missed callback can be recovered by re-querying only locally created
+  // pending orders. No background task can credit unless verification and
+  // activation gates are both satisfied.
+  let reconcileBusy = false
+  const reconcileTimer = setInterval(async () => {
+    if (reconcileBusy) return
+    reconcileBusy = true
+    try {
+      const config = await GatewayConfiguration.findOne({ key: 'gogopay' }).lean()
+      if (gogopayConfiguration({ record: config }).enabled) await reconcilePendingGoGoPayOrders()
+    } catch (error) {
+      console.warn('[gogopay] reconciliation unavailable:', error.message)
+    } finally { reconcileBusy = false }
+  }, 60_000)
+  reconcileTimer.unref()
 }
 
 start().catch((error) => {
