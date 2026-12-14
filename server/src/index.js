@@ -7,6 +7,7 @@ import mongoose from 'mongoose'
 import authRoutes from './routes/auth.js'
 import userRoutes from './routes/user.js'
 import adminRoutes from './routes/admin.js'
+import payinOperationsRoutes from './routes/gogopay-ops.js'
 import { ContentItem, PlatformSettings, Wallet } from './models.js'
 import { PAYIN_IMPLEMENTATION_READY } from './gogopay.js'
 import { reconcilePendingGoGoPayOrders, reconcileRecentCreditedGoGoPayOrders } from './gogopay-settlement.js'
@@ -31,6 +32,7 @@ app.use(originGuard)
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'arvo-api' }))
 app.use('/api/auth', authRoutes)
 app.use('/api/admin', adminRoutes)
+app.use('/api/internal/gogopay', payinOperationsRoutes)
 app.use('/api', userRoutes)
 app.use((_req, res) => res.status(404).json({ error: 'Route not found.' }))
 
