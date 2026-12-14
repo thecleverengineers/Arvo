@@ -1450,6 +1450,11 @@ function GoGoPayAdminPanel({ initial, notify }) {
     maxAmount: String(initial?.maxAmount ?? 100000),
   })
   const [signingSecret, setSigningSecret] = useState('')
+  const [queryOrderNumber, setQueryOrderNumber] = useState('')
+  const [queryExpectedAmount, setQueryExpectedAmount] = useState('')
+  const [queryResult, setQueryResult] = useState(null)
+  const [queryBusy, setQueryBusy] = useState(false)
+  const [queryError, setQueryError] = useState('')
   const [busy, setBusy] = useState(false)
   const [resultMessage, setResultMessage] = useState('')
   const [resultError, setResultError] = useState('')
@@ -1485,6 +1490,20 @@ function GoGoPayAdminPanel({ initial, notify }) {
       ...(signingSecret ? { signingSecret } : {}),
     }, 'GoGoPay configuration saved.')
     if (saved) setSigningSecret('')
+  }
+
+  async function verifyExistingOrder(event) {
+    event.preventDefault()
+    setQueryBusy(true); setQueryResult(null); setQueryError('')
+    try {
+      const response = await api('/admin/gogopay/query', {
+        method: 'POST',
+        body: { merchantOrderNumber: queryOrderNumber.trim(), expectedAmount: queryExpectedAmount.trim() },
+      })
+      setQueryResult(response.result)
+      notify('GoGoPay returned a verified order status; no wallet credit was made.')
+    } catch (error) { setQueryError(error.message) }
+    finally { setQueryBusy(false) }
   }
 
   const checks = [
@@ -1542,6 +1561,25 @@ function GoGoPayAdminPanel({ initial, notify }) {
         <p className="gogopay-activation-warning">Activation is locked until the provider’s verified <strong>pay-in (代收)</strong> order creation, signature rules, callback verification, payment status queries and settlement tests are implemented. The <strong>/payout/* (代付)</strong> pages are for sending money out, not customer deposits. Saving credentials does not authorize charges or wallet credits.</p>
         {gateway?.lastConnectionTestAt && <p className="gogopay-last-test">Provider host check: {new Date(gateway.lastConnectionTestAt).toLocaleString('en-IN')} · {gateway.lastConnectionTestMessage}</p>}
         {gateway?.lastSignatureTestAt && <p className="gogopay-last-test">Offline signing self-test: {new Date(gateway.lastSignatureTestAt).toLocaleString('en-IN')} · {gateway.lastSignatureTestMessage}</p>}
+        <div className="gogopay-query-diagnostic">
+          <span className="eyebrow">SIGNED PAY-IN STATUS CHECK</span>
+          <h3>Verify an existing GoGoPay order</h3>
+          <p>Enter the merchant order number and original expected amount from an authorized provider test. This reads the <code>/payin/query</code> status and verifies the provider's MD5 signature, merchant, order and amount. <strong>It does not credit any wallet.</strong></p>
+          <form onSubmit={verifyExistingOrder} className="gogopay-config-form">
+            <label>Merchant order number<input className="form-input" value={queryOrderNumber} onChange={e => setQueryOrderNumber(e.target.value)} placeholder="Merchant order ID" required minLength={6} maxLength={64} autoComplete="off"/></label>
+            <label>Expected amount (INR)<input className="form-input" value={queryExpectedAmount} onChange={e => setQueryExpectedAmount(e.target.value)} placeholder="100.00" inputMode="decimal" required autoComplete="off"/></label>
+            <button className="outline-button" type="submit" disabled={queryBusy || busy}>{queryBusy ? 'Verifying…' : 'Query signed payment status'}</button>
+          </form>
+          {queryError && <p role="alert" className="form-error">{queryError}</p>}
+          {queryResult && <div className="gogopay-query-result" role="status">
+            <strong>Signed response verified: {queryResult.classification}</strong>
+            <span>Status: {queryResult.status}</span>
+            <span>Merchant order: {queryResult.merchantOrderNumber}</span>
+            <span>Provider order: {queryResult.providerOrderNumber}</span>
+            <span>Amount: ₹{(queryResult.amountPaise / 100).toFixed(2)}</span>
+            <small>This is diagnostic information only. No funds have been added to any wallet.</small>
+          </div>}
+        </div>
       </section>
     </div>
   </div>
