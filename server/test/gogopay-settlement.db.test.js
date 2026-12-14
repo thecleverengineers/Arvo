@@ -77,6 +77,34 @@ if (!uri) {
       assert.equal((await Wallet.findOne({ userId: u._id })).availablePaise, 12500)
       assert.equal(await LedgerEntry.countDocuments({ referenceType: 'deposit' }), 1)
       assert.equal((await Deposit.findById(badDeposit._id)).status, 'pending')
+
+      // Emulate concurrent provider webhook and background reconciler calls.
+      // Only one transaction can commit a credit, even with overlapping writers.
+      const concurrentNo = 'VGTESTCONCURRENT42'
+      const concurrentDeposit = await Deposit.create({
+        userId: u._id, requestKey: 'ci-request-race-042', amountPaise: 2300,
+        methodKey: 'gogopay', paymentReference: concurrentNo,
+      })
+      const concurrentOrder = await GatewayPaymentOrder.create({
+        userId: u._id, depositId: concurrentDeposit._id,
+        requestKey: 'ci-request-race-042', merchantId: 'T814321724353187',
+        merchantOrderNumber: concurrentNo, amountPaise: 2300,
+      })
+      const concurrentReport = {
+        signatureVerified:true, merchantOrderNumber:concurrentNo,
+        providerOrderNumber:'SGOGOPAYRACE42', amountPaise:2300,
+        status:'payin_success',
+      }
+      const results = await Promise.allSettled([
+        applyVerifiedGoGoPaySettlement(concurrentOrder._id, concurrentReport),
+        applyVerifiedGoGoPaySettlement(concurrentOrder._id, concurrentReport),
+        applyVerifiedGoGoPaySettlement(concurrentOrder._id, concurrentReport),
+      ])
+      const credited = results.filter(x => x.status === 'fulfilled' && x.value.credited).length
+      assert.equal(credited, 1, 'only one concurrent payment request can credit')
+      assert.equal((await Wallet.findOne({ userId: u._id })).availablePaise, 14800)
+      assert.equal((await Deposit.findById(concurrentDeposit._id)).status, 'accepted')
+      assert.equal(await LedgerEntry.countDocuments({ referenceType:'deposit', referenceId:concurrentDeposit._id }), 1)
     } finally {
       await mongoose.disconnect()
     }
