@@ -1,13 +1,14 @@
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
 import { z } from 'zod'
-import { ContentItem, Deposit, EmailVerification, InvestmentPlan, LedgerEntry, OtpChallenge, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, RewardClaim, SupportMessage, Transfer, User, Wallet, Withdrawal } from '../models.js'
+import { ContentItem, Deposit, EmailVerification, InvestmentPlan, LedgerEntry, OtpChallenge, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, GatewayPaymentOrder, RewardClaim, SupportMessage, Transfer, User, Wallet, Withdrawal } from '../models.js'
 import { asyncRoute, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { hashMpin, safeUser, verifyMpin } from '../security.js'
 import { isDemoAuth, sendOtp, verifyOtp } from '../fast2sms.js'
 import { queueReferralRewards, queueWelcomeReward, referralCommissionLevels } from '../rewards.js'
 import { gogopayConfiguration, isReservedGatewayMethod } from '../gogopay.js'
+import { createGoGoPayOrder, handleGoGoPayCallback } from '../gogopay-settlement.js'
 
 const router = Router()
 const mobileSchema = z.string().regex(/^\d{10}$/)
@@ -80,17 +81,43 @@ router.get('/payment-gateways/gogopay', requireAuth, asyncRoute(async (_req, res
   res.json({ gateway: gogopayConfiguration({ record }) })
 }))
 
-// Fail closed until the exact provider signing and payment verification contract is implemented.
-router.post('/payment-gateways/gogopay/checkout', requireAuth, (_req, res) => {
-  res.set('Cache-Control', 'no-store')
-  return res.status(503).json({ error: 'GoGoPay online payments are awaiting provider verification. No payment was created and no wallet funds were credited.' })
+// The client may only create a local payment when the provider protocol is
+// independently verified and activated. Payment creation never credits funds.
+const checkoutLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7',
+  legacyHeaders: false, message: { error: 'Too many payment attempts. Try again later.' },
 })
+router.post('/payment-gateways/gogopay/checkout', requireAuth, checkoutLimiter, asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const requestKey = getRequestKey(req, res)
+  if (!requestKey) return
+  const amountPaise = toPaise(req.body?.amount)
+  if (!amountPaise) return res.status(400).json(amountError)
+  const result = await createGoGoPayOrder({ user: req.user, requestKey, amountPaise })
+  return res.status(201).json(result)
+}))
 
-// Reject unsigned callbacks until verified payment notification logic exists.
-router.post('/payment-gateways/gogopay/webhook', (_req, res) => {
+// Read-only order history; status checks here never credit a wallet.
+router.get('/payment-gateways/gogopay/orders', requireAuth, asyncRoute(async (req, res) => {
   res.set('Cache-Control', 'no-store')
-  return res.status(503).send('gateway inactive')
-})
+  const orders = await GatewayPaymentOrder.find({ userId: req.user._id })
+    .sort({ createdAt: -1 }).limit(40).select('merchantOrderNumber amountPaise currency status creditedAt createdAt').lean()
+  res.json({ orders })
+}))
+
+// Only signed provider form notifications are accepted. A notification
+// triggers a fresh signed query; no caller can directly request wallet credit.
+router.post('/payment-gateways/gogopay/webhook', asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  try {
+    await handleGoGoPayCallback(req.body)
+  } catch (error) {
+    // Retry on temporary provider/network failure; do not acknowledge
+    // unsigned or unknown notifications as settled payments.
+    return res.status([400,401,404,409].includes(error.status) ? error.status : 503).type('text/plain').send('error')
+  }
+  return res.status(200).type('text/plain').send('success')
+}))
 
 router.get('/plans', asyncRoute(async (_req, res) => {
   const plans = await InvestmentPlan.find({ isActive: true }).sort({ createdAt: 1 }).lean()
