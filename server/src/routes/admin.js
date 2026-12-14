@@ -5,7 +5,7 @@ import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
 import { queueFirstDepositReferralReward, queueReferralRewards, queueWelcomeReward } from '../rewards.js'
-import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PROVIDER_PROTOCOL_VERIFIED, signGoGoPayFields, verifyGoGoPayFields } from '../gogopay.js'
+import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PROVIDER_PROTOCOL_VERIFIED, signGoGoPayFields, verifyGoGoPayFields, queryGoGoPayPayinOrder } from '../gogopay.js'
 
 const router = Router()
 router.use(requireAuth, requireAdmin)
@@ -481,6 +481,55 @@ router.post('/gogopay/check', asyncRoute(async (req, res) => {
   res.json({ ok: reachable, credentialStored, credentialDecryptable: decryptable,
     protocolVerified: PROVIDER_PROTOCOL_VERIFIED, message,
     gateway: adminGatewayView(await readGateway()) })
+}))
+
+// Read-only transaction diagnosis. Signed pay-in query may confirm a provider
+// status, but must never credit funds or mark an existing deposit accepted.
+router.post('/gogopay/query', asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const parsed = z.object({
+    merchantOrderNumber: z.string().trim().regex(/^[A-Za-z0-9_-]{6,64}$/),
+    expectedAmount: z.string().trim().regex(/^\d{1,9}(?:\.\d{1,2})?$/),
+  }).strict().safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: 'Enter a valid merchant order number and expected amount in INR.' })
+  const expectedAmountPaise = toPaise(parsed.data.expectedAmount)
+  if (!expectedAmountPaise) return res.status(400).json({ error: 'Expected amount must be greater than zero.' })
+  const record = await readGateway()
+  if (!record || !record.merchantId) return res.status(409).json({ error: 'Configure the merchant ID in Payment Gateway first.' })
+  validateGatewayOrigin(record.apiBase)
+  let signingSecret
+  try {
+    signingSecret = record.signingKeyEncrypted
+      ? decryptGatewaySecret(record.signingKeyEncrypted)
+      : String(process.env.GOGOPAY_SIGNING_KEY || '')
+  } catch {
+    return res.status(409).json({ error: 'Saved signing key cannot be decrypted. Re-enter it in Payment Gateway settings.' })
+  }
+  if (!signingSecret) return res.status(409).json({ error: 'No merchant signing key is configured.' })
+  let queryResult
+  try {
+    queryResult = await queryGoGoPayPayinOrder({
+      merchantId: record.merchantId,
+      merchantOrderNumber: parsed.data.merchantOrderNumber,
+      expectedAmountPaise,
+      signingSecret,
+    })
+  } catch (error) {
+    // Avoid revealing provider internals, raw signed responses or credentials.
+    return res.status(422).json({
+      error: error instanceof TypeError ? error.message : 'Signed GoGoPay order query could not be verified.',
+    })
+  }
+  await AuditLog.create({
+    actorId: req.user._id, action: 'gateway.payin.query_verified', targetType: 'gatewayConfiguration',
+    targetId: record._id,
+    details: { merchantOrderNumber: queryResult.merchantOrderNumber,
+      result: queryResult.classification, verifiedAmountPaise: queryResult.amountPaise },
+  })
+  res.json({
+    result: queryResult,
+    message: 'Verified query result. This diagnostic never creates a wallet credit or changes a deposit.',
+  })
 }))
 
 router.patch('/gogopay/activation', asyncRoute(async (req, res) => {
