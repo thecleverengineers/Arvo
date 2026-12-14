@@ -11,3 +11,46 @@
 .gogopay-admin-panel p {font-size:12px;line-height:1.55;overflow-wrap:anywhere;margin:0;}
 .gogopay-admin-panel p span {display:block;margin-top:4px;}
 .gogopay-admin-panel a {display:inline-flex;align-items:center;gap:6px;color:var(--accent-strong);font-size:12px;font-weight:700;}
+
+
+/* Dedicated VoltGrow merchant payments settings */
+.gogopay-console { width:100%; padding: 5px 0 35px; }
+.gogopay-console-heading { display:flex; flex-wrap:wrap; gap:18px; justify-content:space-between; align-items:flex-start; padding: 8px 0 24px; }
+.gogopay-console-heading h2 { margin:7px 0 9px; font-size:clamp(24px,3vw,32px);letter-spacing:-.05em;color:var(--text); }
+.gogopay-console-heading p { margin:0; color:var(--muted); max-width:625px;line-height:1.65;font-size:13px; }
+.gogopay-status-pill { border:1px solid var(--border); padding:8px 12px; border-radius:100px; background:var(--card-soft); color:var(--muted);font-weight:800;font-size:11px;white-space:nowrap; }
+.gogopay-status-pill.is-live { color:#2dd2a2; border-color:#267e68; background:#12554130; }
+.gogopay-console-columns {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(270px,.8fr);gap:18px;align-items:start;}
+.gogopay-console .admin-form-card {border:1px solid var(--border);border-radius:19px;}
+.gogopay-console .admin-form-card>h3 {margin:8px 0;font-size:20px;letter-spacing:-.03em;}
+.gogopay-console .admin-form-card>p {font-size:12px;line-height:1.65;color:var(--muted);}
+.gogopay-config-form {display:flex;flex-direction:column;gap:15px;margin:22px 0 0;}
+.gogopay-config-form label {display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:700; color:var(--text);}
+.gogopay-config-form label small {font-size:10px;font-weight:400;color:var(--muted);line-height:1.5;}
+.gogopay-config-form .form-input {min-height:42px;width:100%;}
+.gogopay-amounts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.gogopay-provider-links {border-top:1px solid var(--border);margin-top:23px;padding-top:18px;display:flex;flex-direction:column;gap:8px;}
+.gogopay-provider-links span {display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:var(--text);}
+.gogopay-provider-links code {padding:9px 12px;border-radius:10px;background:var(--card-soft);overflow-wrap:anywhere;font-size:10px;color:var(--muted);white-space:normal;}
+.gogopay-provider-links a {font-size:12px;font-weight:700;color:var(--accent-strong);margin-top:8px;}
+.gogopay-checklist {display:flex;flex-direction:column;gap:0;margin:17px 0 20px;}
+.gogopay-checklist>div {display:flex;align-items:center;gap:9px;padding:11px 1px;border-bottom:1px solid var(--border);font-size:12px;}
+.gogopay-checklist>div span:nth-child(2) {flex:1;}
+.gogopay-checklist strong {font-size:10px;font-weight:800;color:var(--muted);}
+.gogopay-check-yes,.gogopay-check-no {display:flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--border);border-radius:50%;font-weight:900;}
+.gogopay-check-yes {color:#3ad4a7;background:#3ad4a719;}
+.gogopay-check-no {color:#c88a73;background:#b9836930;}
+.gogopay-activation-actions {display:flex;flex-direction:column;gap:11px;}
+.gogopay-activation-actions button {width:100%;justify-content:center;}
+.gogopay-activation-warning {font-size:11px;line-height:1.7;color:var(--muted);background:var(--card-soft);padding:13px;border-radius:12px;border:1px solid var(--border);margin-top:18px;}
+.gogopay-result {border:1px solid var(--border);color:var(--accent-strong);background:var(--card-soft);padding:13px;border-radius:12px;font-size:12px;}
+.gogopay-last-test {font-size:11px;color:var(--muted);margin-top:18px;}
+.gogopay-single-method {display:flex;gap:10px;align-items:center;margin:20px 0;padding:13px;border:1px solid var(--border);border-radius:14px;background:var(--card-soft);}
+.gogopay-single-icon {padding:9px;background:var(--deep);border-radius:11px;color:var(--accent-strong);}
+.gogopay-single-method>div {display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;}
+.gogopay-single-method strong {font-size:12px;}
+.gogopay-single-method small {font-size:10px;color:var(--muted);line-height:1.5;}
+.gogopay-single-method>.gogopay-status-pill {font-size:9px;padding:6px 7px;}
+.gogopay-deposit-modal .full-button {margin:18px 0 0;}
+@media (max-width:900px){.gogopay-console-columns{grid-template-columns:1fr;}}
+@media (max-width:420px){.gogopay-amounts{grid-template-columns:1fr;} .gogopay-single-method{flex-wrap:wrap;}}
