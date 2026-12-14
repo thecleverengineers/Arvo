@@ -130,8 +130,9 @@ test('pay-in order builder rejects invalid amount, forged callback URL, and non-
 test('provider order response parser accepts HTTPS checkout but does not conflate an order with payment success', () => {
   const reply = parseGoGoPayPayinOrderResponse({
     code:0, message:'success', data:{url:'https://cashier.example/payment/1',real_fee:'100.00',order_number:'provider1'},
-  })
+  }, {allowedCheckoutHosts:['cashier.example']})
   assert.equal(reply.checkoutUrl,'https://cashier.example/payment/1')
+  assert.throws(()=>parseGoGoPayPayinOrderResponse({code:0,data:{url:'https://evil.example'}}),/allowlist/)
   assert.equal(reply.providerAmount,'100.00')
   assert.equal(Object.hasOwn(reply,'paid'), false)
   assert.throws(()=>parseGoGoPayPayinOrderResponse({code:1}),/did not succeed/)
