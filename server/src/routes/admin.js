@@ -5,7 +5,8 @@ import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
 import { queueFirstDepositReferralReward, queueReferralRewards, queueWelcomeReward } from '../rewards.js'
-import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PROVIDER_PROTOCOL_VERIFIED, signGoGoPayFields, verifyGoGoPayFields, queryGoGoPayPayinOrder } from '../gogopay.js'
+import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PAYIN_IMPLEMENTATION_READY, signGoGoPayFields, verifyGoGoPayFields, queryGoGoPayPayinOrder } from '../gogopay.js'
+import { createGoGoPayOrder, reconcileGoGoPayOrder } from '../gogopay-settlement.js'
 
 const router = Router()
 router.use(requireAuth, requireAdmin)
@@ -423,6 +424,15 @@ router.put('/gogopay/config', asyncRoute(async (req, res) => {
     lastSignatureTestMessage: '',
     updatedBy: req.user._id,
   }
+  if (config.signingSecret || (currentGateway && currentGateway.merchantId !== config.merchantId)) {
+    // Existing live evidence is not transferable to a different signing key
+    // or merchant account. Reverify before accepting customers again.
+    Object.assign(values, {
+      providerApprovalReference: '', providerApprovedAt: null,
+      lastLivePayinCallbackAt: null, lastLiveSettlementAt: null,
+      lastLiveSettlementOrderId: null, lastLiveSettlementAmountPaise: 0,
+    })
+  }
   if (config.signingSecret) values.signingKeyEncrypted = encryptGatewaySecret(config.signingSecret)
   const updated = await GatewayConfiguration.findOneAndUpdate(
     { key: 'gogopay' },
@@ -490,7 +500,7 @@ router.post('/gogopay/check', asyncRoute(async (req, res) => {
       lastConnectionTestMessage: message } })
   res.set('Cache-Control', 'no-store')
   res.json({ ok: reachable, credentialStored, credentialDecryptable: decryptable,
-    protocolVerified: PROVIDER_PROTOCOL_VERIFIED, message,
+    protocolVerified: PAYIN_IMPLEMENTATION_READY, message,
     gateway: adminGatewayView(await readGateway()) })
 }))
 
@@ -543,18 +553,116 @@ router.post('/gogopay/query', asyncRoute(async (req, res) => {
   })
 }))
 
+// A real provider onboarding approval reference is required for live launch.
+// This action records the administrator's confirmation, not third-party proof.
+router.post('/gogopay/provider-approval', asyncRoute(async (req, res) => {
+  const data = z.object({
+    reference: z.string().trim().min(6).max(120).regex(/^[A-Za-z0-9_ .:@/-]+$/),
+    confirmedWithProvider: z.literal(true),
+  }).strict().safeParse(req.body)
+  if (!data.success) return res.status(400).json({ error: 'Enter the provider onboarding/reference number and confirm approval with GoGoPay.' })
+  const record = await readGateway()
+  if (!record) return res.status(409).json({ error: 'Save GoGoPay merchant configuration first.' })
+  await GatewayConfiguration.updateOne({ _id: record._id }, { $set: {
+    providerApprovalReference: data.data.reference, providerApprovedAt: new Date(),
+    requestedEnabled: false, updatedBy: req.user._id,
+  } })
+  await AuditLog.create({
+    actorId: req.user._id, action: 'gateway.provider_approval_attested',
+    targetType: 'gatewayConfiguration', targetId: record._id,
+    details: { reference: data.data.reference, merchantId: record.merchantId },
+  })
+  res.set('Cache-Control', 'no-store')
+  return res.json({
+    gateway: adminGatewayView(await readGateway()),
+    message: 'Provider onboarding reference recorded. A real signed pay-in and callback must still be verified.',
+  })
+}))
+
+// Only an authenticated administrator can initiate a limited real-money
+// verification payment before enabling general customer checkout.
+router.post('/gogopay/live-checkout', asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const parsed = z.object({
+    amount: z.union([z.string(), z.number()]),
+    requestKey: z.string().trim().regex(/^[A-Za-z0-9._:-]{8,128}$/),
+    confirmRealPayment: z.literal(true),
+  }).strict().safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: 'A confirmed real payment amount and unique request key are required.' })
+  const amountPaise = toPaise(parsed.data.amount)
+  if (!amountPaise || amountPaise > 100000) return res.status(400).json({ error: 'Live verification is limited to a maximum of INR 1,000.' })
+  const response = await createGoGoPayOrder({
+    user: req.user, requestKey: parsed.data.requestKey,
+    amountPaise, activationCheck: true,
+  })
+  await AuditLog.create({
+    actorId: req.user._id, action: 'gateway.live_onboarding_order_created',
+    targetType: 'gatewayConfiguration', details: {
+      merchantOrderNumber: response.merchantOrderNumber,
+      amountPaise,
+    },
+  })
+  res.status(201).json(response)
+}))
+
+// Query the provider for a previously created LOCAL order, not an arbitrary
+// order reference. Reconciliation applies the signed result atomically.
+router.post('/gogopay/reconcile-order', asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const parsed = z.object({
+    merchantOrderNumber: z.string().trim().regex(/^[A-Za-z0-9_-]{6,64}$/),
+  }).strict().safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ error: 'A local merchant order number is required.' })
+  const payment = await GatewayPaymentOrder.findOne({ merchantOrderNumber: parsed.data.merchantOrderNumber })
+  if (!payment) return res.status(404).json({ error: 'This order is not registered to VoltGrow.' })
+  const result = await reconcileGoGoPayOrder(payment)
+  const updated = await GatewayPaymentOrder.findById(payment._id).lean()
+  await AuditLog.create({
+    actorId: req.user._id, action:'gateway.order_reconciled',
+    targetType:'gatewayPaymentOrder', targetId:payment._id,
+    details: { state:result.state, credited:result.credited },
+  })
+  res.json({ result, order: {
+    merchantOrderNumber: updated.merchantOrderNumber,
+    status:updated.status, amountPaise:updated.amountPaise,
+    creditedAt:updated.creditedAt, callbackVerifiedAt:updated.callbackVerifiedAt,
+  }, gateway:adminGatewayView(await readGateway()) })
+}))
+
 router.patch('/gogopay/activation', asyncRoute(async (req, res) => {
   const result = z.object({ enabled: z.boolean() }).strict().safeParse(req.body)
   if (!result.success) return res.status(400).json({ error: 'An activation choice is required.' })
   const record = await readGateway()
   if (!record) return res.status(409).json({ error: 'Configure GoGoPay before activation.' })
   if (result.data.enabled) {
-    return res.status(409).json({ error: 'Activation is locked: authenticated order creation, signed callbacks, status reconciliation and sandbox settlement have not been implemented and verified.' })
+    // Recheck the actual provider-backed onboarding order, not only booleans.
+    const evidence = record.lastLiveSettlementOrderId
+      ? await GatewayPaymentOrder.findById(record.lastLiveSettlementOrderId).lean()
+      : null
+    if (!evidence || !evidence.activationCheck || evidence.status !== 'credited' ||
+        !evidence.callbackVerifiedAt || evidence.merchantId !== record.merchantId ||
+        evidence.amountPaise !== record.lastLiveSettlementAmountPaise) {
+      return res.status(409).json({ error: 'A real provider pay-in callback and matching settled activation payment are required.' })
+    }
+    const ready = adminGatewayView(record)
+    if (!ready.readyToActivate) {
+      return res.status(409).json({
+        error: 'GoGoPay is not ready. Complete provider onboarding, signed callback, connectivity checks and real settlement verification.',
+        prerequisites: ready.prerequisites,
+      })
+    }
   }
-  await GatewayConfiguration.updateOne({ _id: record._id }, { $set: { requestedEnabled: false, updatedBy: req.user._id } })
-  await AuditLog.create({ actorId: req.user._id, action: 'gateway.disabled', targetType: 'gatewayConfiguration',
-    targetId: record._id, details: { provider: 'gogopay' } })
-  res.json({ gateway: adminGatewayView(await readGateway()), message: 'GoGoPay payments are disabled.' })
+  await GatewayConfiguration.updateOne({ _id: record._id },
+    { $set: { requestedEnabled: result.data.enabled, updatedBy: req.user._id } })
+  await AuditLog.create({
+    actorId: req.user._id, action: result.data.enabled ? 'gateway.activated' : 'gateway.disabled',
+    targetType: 'gatewayConfiguration', targetId: record._id,
+    details: { provider: 'gogopay', evidenceOrderId: record.lastLiveSettlementOrderId || null },
+  })
+  res.json({
+    gateway: adminGatewayView(await readGateway()),
+    message: result.data.enabled ? 'GoGoPay collection is active. Verified payments will credit wallets automatically.' : 'GoGoPay new checkouts are disabled; already-started payments will still be reconciled.',
+  })
 }))
 
 router.get('/settings', asyncRoute(async (_req, res) => {
