@@ -8,7 +8,7 @@ import { hashMpin, safeUser, verifyMpin } from '../security.js'
 import { isDemoAuth, sendOtp, verifyOtp } from '../fast2sms.js'
 import { queueReferralRewards, queueWelcomeReward, referralCommissionLevels } from '../rewards.js'
 import { gogopayConfiguration, isReservedGatewayMethod } from '../gogopay.js'
-import { createGoGoPayOrder, handleGoGoPayCallback } from '../gogopay-settlement.js'
+import { createGoGoPayOrder, handleGoGoPayCallback, reconcileGoGoPayOrder } from '../gogopay-settlement.js'
 
 const router = Router()
 const mobileSchema = z.string().regex(/^\d{10}$/)
@@ -103,6 +103,37 @@ router.get('/payment-gateways/gogopay/orders', requireAuth, asyncRoute(async (re
   const orders = await GatewayPaymentOrder.find({ userId: req.user._id })
     .sort({ createdAt: -1 }).limit(40).select('merchantOrderNumber amountPaise currency status creditedAt createdAt').lean()
   res.json({ orders })
+}))
+
+// A signed-in member may ask the backend to reconcile their OWN pending order.
+// This is a bounded server-side signed provider query, not an arbitrary wallet
+// credit. It helps recover deposits after a missed callback or sleeping host.
+const reconcileLimiter = rateLimit({
+  windowMs: 60 * 1000, limit: 6,
+  standardHeaders: 'draft-7', legacyHeaders: false,
+  message: { error: 'Payment status is being checked. Try again shortly.' },
+})
+router.post('/payment-gateways/gogopay/refresh-pending', requireAuth, reconcileLimiter, asyncRoute(async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const oldestAllowed = new Date(Date.now() - 30_000)
+  const orders = await GatewayPaymentOrder.find({
+    userId: req.user._id, status: { $in: ['prepared', 'awaiting_confirmation'] },
+    $or: [{ queriedAt: { $lte: oldestAllowed } }, { queriedAt: null }],
+  }).sort({ createdAt: 1 }).limit(2).lean()
+  let checked = 0
+  for (const order of orders) {
+    try {
+      await reconcileGoGoPayOrder(order)
+      checked++
+    } catch {
+      // Network failures or unsigned provider responses are never interpreted
+      // as success. Preserve the pending payment and try again later.
+      await GatewayPaymentOrder.updateOne({
+        _id: order._id, status: { $in: ['prepared', 'awaiting_confirmation'] },
+      }, { $set: { queriedAt: new Date() } })
+    }
+  }
+  res.json({ checked, message: 'Only independently verified provider payments can credit your wallet.' })
 }))
 
 // Only signed provider form notifications are accepted. A notification
