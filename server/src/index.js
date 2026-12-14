@@ -47,6 +47,8 @@ async function start() {
   await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 })
   await Wallet.updateMany({ currency: { $ne: 'INR' } }, { $set: { currency: 'INR' } })
   await PlatformSettings.updateOne({ key: 'main' }, { $setOnInsert: { languages: ['en'], themeIds: ['emerald', 'obsidian', 'ivory', 'sapphire', 'burgundy'], activeTheme: 'emerald', paymentMethods: [] } }, { upsert: true })
+  // Retire old manual UPI methods without deleting historical payment records.
+  await PlatformSettings.updateOne({ key: 'main' }, { $set: { paymentMethods: [] } })
   const welcomePopup = await ContentItem.exists({ type: 'announcement_popup', language: 'en' })
   if (!welcomePopup) await ContentItem.create({ type: 'announcement_popup', title: 'Welcome to VoltGrow', slug: 'arvo-welcome', body: 'Explore your VoltGrow account, discover available plans and check back here for the latest updates.', imageUrl: '', language: 'en', sortOrder: 0, isPublished: true, metadata: { eyebrow: 'VOLTGROW · LATEST NEWS', buttonLabel: 'Join Telegram Channel', url: '' } })
   // Rebrand the original system-generated welcome message without overwriting custom CMS content.
