@@ -5,7 +5,7 @@ import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
 import { queueFirstDepositReferralReward, queueReferralRewards, queueWelcomeReward } from '../rewards.js'
-import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PROVIDER_PROTOCOL_VERIFIED } from '../gogopay.js'
+import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PROVIDER_PROTOCOL_VERIFIED, signGoGoPayFields, verifyGoGoPayFields } from '../gogopay.js'
 
 const router = Router()
 router.use(requireAuth, requireAdmin)
@@ -408,6 +408,8 @@ router.put('/gogopay/config', asyncRoute(async (req, res) => {
     channel: config.channel, minAmount: config.minAmount, maxAmount: config.maxAmount,
     requestedEnabled: false, lastConnectionTestOk: false,
     lastConnectionTestAt: null, lastConnectionTestMessage: '',
+    lastSignatureTestAt: null, lastSignatureTestOk: false,
+    lastSignatureTestMessage: '',
     updatedBy: req.user._id,
   }
   if (config.signingSecret) values.signingKeyEncrypted = encryptGatewaySecret(config.signingSecret)
@@ -420,6 +422,34 @@ router.put('/gogopay/config', asyncRoute(async (req, res) => {
     targetId: updated._id, details: { provider: 'gogopay', channel: updated.channel, secretRotated: Boolean(config.signingSecret) } })
   res.set('Cache-Control', 'no-store')
   res.json({ gateway: adminGatewayView(await readGateway()), message: 'GoGoPay settings saved securely. Payments remain inactive until verification.' })
+}))
+
+router.post('/gogopay/signature-check', asyncRoute(async (req, res) => {
+  const record = await readGateway()
+  if (!record) return res.status(409).json({ error: 'Save the GoGoPay merchant configuration first.' })
+  let secret
+  try {
+    secret = record.signingKeyEncrypted
+      ? decryptGatewaySecret(record.signingKeyEncrypted)
+      : String(process.env.GOGOPAY_SIGNING_KEY || '')
+  } catch {
+    return res.status(409).json({ error: 'Stored signing secret cannot be decrypted. Re-enter it in the merchant settings.' })
+  }
+  if (!secret) return res.status(409).json({ error: 'Enter a merchant signing secret before testing.' })
+  // Offline signing test only. A provider connection test is a separate step.
+  // Never send the key, raw signed payload, or merchant signature to a client.
+  const example = { merchantid: record.merchantId, out_trade_no: 'VOLTSELFTEST', total_fee: '1.00', timestamp: '1765690000' }
+  const signature = signGoGoPayFields(example, secret)
+  const ok = verifyGoGoPayFields({ ...example, sign: signature }, secret) &&
+    !verifyGoGoPayFields({ ...example, total_fee: '10.00', sign: signature }, secret)
+  const message = ok
+    ? 'Local MD5 signing and tamper detection passed. The provider has NOT confirmed this merchant key or payment flow.'
+    : 'Local signature self-test failed.'
+  await GatewayConfiguration.updateOne({ _id: record._id }, {
+    $set: { lastSignatureTestAt: new Date(), lastSignatureTestOk: ok, lastSignatureTestMessage: message },
+  })
+  res.set('Cache-Control', 'no-store')
+  res.status(ok ? 200 : 409).json({ ok, message, gateway: adminGatewayView(await readGateway()) })
 }))
 
 router.post('/gogopay/check', asyncRoute(async (req, res) => {
