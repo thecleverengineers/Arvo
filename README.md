@@ -273,3 +273,62 @@ authenticated **pay-in webhook** or prove real settlement. Live
 activation and automatic wallet credit remain disabled until provider
 callback format, atomic idempotent settlement, dispute handling and approved
 test payments are verified.
+
+
+## Automatic GoGoPay wallet settlement — implementation and activation boundary
+
+The GoGoPay pay-in accounting path is implemented but **production money
+collection is still disabled** until the provider approves and passes a real
+test order. Neither the UI nor a configuration write can bypass that gate.
+
+### Financial flow (when provider-verified and activated)
+
+1. A signed-in customer with an English-letter profile name and verified email
+   requests an INR amount; the server validates merchant limits and an
+   `Idempotency-Key`.
+2. One transaction stores the local `Deposit` and
+   `GatewayPaymentOrder` before returning a PHP-compatible signed
+   `POST /payin/unifiedorder` HTML form payload.
+3. GoGoPay can notify `POST /api/payment-gateways/gogopay/webhook`
+   using `application/x-www-form-urlencoded`; callbacks are checked
+   against the server-side merchant signing secret, expected amount and
+   locally stored order.
+4. The webhook is only a trigger, never proof of settlement. The backend
+   independently signs `POST /payin/query` and validates the response's
+   signature, merchant, order number, amount and `payin_success` status.
+5. One MongoDB ACID transaction changes the payment order to `credited`,
+   accepts the matching deposit, increments `Wallet.availablePaise`, and
+   posts exactly one `LedgerEntry`. The ledger has a unique per-deposit
+   credit index; merchant orders, idempotency keys, deposit IDs and
+   nonblank provider order references also have database uniqueness
+   constraints. Repeated requests cannot add another credit.
+6. If the callback is delayed, an enabled service periodically rechecks
+   pending locally created orders via the signed query. Pending/failed
+   responses never credit funds. A changed status after crediting is
+   flagged for manual investigation, not silently debited.
+7. The customer's Wallet screen polls while visible so verified credits
+   appear without manual refresh.
+
+The `server/test/gogopay-settlement.db.test.js` suite runs against
+a temporary replica-set MongoDB in GitHub Actions; it verifies a real
+atomic wallet+deposit+ledger credit, replay resistance, negative amount
+checks and reversal flagging. It never contacts production or the
+payment gateway.
+
+### Remaining live acceptance checks
+
+- Confirm the precise GoGoPay **pay-in callback** fields, format, retry
+  policy and `success` acknowledgment with the provider.
+- Verify merchant production IP/channel restrictions, accepted customer
+  fields and any return navigation for the original FORM checkout.
+- Perform a provider-approved test deposit end-to-end and confirm the
+  signed order query, transaction amount, callback delivery, one-time wallet
+  credit, duplicate callback, delayed callback, and reversal procedures.
+- Audit the refund/chargeback operations and complete any applicable
+  legal/compliance reviews before collecting customer deposits.
+- Only after successful external verification should the explicit
+  production protocol gate be lifted and the administrator activation
+  enabled.
+
+The environment-stored merchant key is not exposed in source, in browser
+JavaScript, or in logs. TLS verification must remain enabled.
