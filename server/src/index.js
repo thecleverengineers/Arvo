@@ -9,7 +9,7 @@ import userRoutes from './routes/user.js'
 import adminRoutes from './routes/admin.js'
 import { ContentItem, PlatformSettings, Wallet } from './models.js'
 import { PAYIN_IMPLEMENTATION_READY } from './gogopay.js'
-import { reconcilePendingGoGoPayOrders } from './gogopay-settlement.js'
+import { reconcilePendingGoGoPayOrders, reconcileRecentCreditedGoGoPayOrders } from './gogopay-settlement.js'
 import { originGuard } from './middleware.js'
 
 const app = express()
@@ -72,7 +72,10 @@ async function start() {
     reconcileBusy = true
     try {
       // Settling an existing paid order must continue even if new checkout is disabled.
-      if (PAYIN_IMPLEMENTATION_READY) await reconcilePendingGoGoPayOrders()
+      if (PAYIN_IMPLEMENTATION_READY) {
+        await reconcilePendingGoGoPayOrders()
+        await reconcileRecentCreditedGoGoPayOrders()
+      }
     } catch (error) {
       console.warn('[gogopay] reconciliation unavailable:', error.message)
     } finally { reconcileBusy = false }
