@@ -82,6 +82,27 @@ const depositSchema = new Schema({
 }, { timestamps: true })
 depositSchema.index({ userId: 1, requestKey: 1 }, { unique: true })
 
+// A provider-facing payment order is distinct from a manually reviewed deposit.
+// Local orders must exist before a signed pay-in can ever credit wallet funds.
+const gatewayPaymentOrderSchema = new Schema({
+  userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  depositId: { type: Schema.Types.ObjectId, ref: 'Deposit', required: true, unique: true },
+  requestKey: { type: String, required: true, minlength: 8, maxlength: 128 },
+  merchantOrderNumber: { type: String, required: true, unique: true, index: true },
+  merchantId: { type: String, required: true },
+  amountPaise: { type: Number, required: true, min: 100, max: 1_000_000_000 },
+  currency: { type: String, enum: ['INR'], default: 'INR' },
+  status: { type: String, enum: ['prepared', 'awaiting_confirmation', 'credited', 'failed', 'review_required'], default: 'prepared', index: true },
+  providerOrderNumber: { type: String, maxlength: 90, default: '' },
+  lastProviderStatus: { type: String, maxlength: 35, default: '' },
+  callbackVerifiedAt: { type: Date, default: null },
+  queriedAt: { type: Date, default: null },
+  creditedAt: { type: Date, default: null },
+  exceptionReason: { type: String, maxlength: 150, default: '' },
+}, { timestamps: true })
+gatewayPaymentOrderSchema.index({ userId: 1, requestKey: 1 }, { unique: true })
+gatewayPaymentOrderSchema.index({ status: 1, updatedAt: 1 })
+
 const withdrawalSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   requestKey: { type: String, required: true },
@@ -129,6 +150,12 @@ const ledgerSchema = new Schema({
   referenceId: { type: Schema.Types.ObjectId, required: true },
   description: { type: String, trim: true, maxlength: 200, default: '' },
 }, { timestamps: true })
+
+// The ledger also independently enforces exactly one posted credit per deposit.
+ledgerSchema.index({ referenceType: 1, referenceId: 1, kind: 1 }, {
+  unique: true,
+  partialFilterExpression: { referenceType: 'deposit', kind: 'deposit' },
+})
 
 const planPositionSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -246,6 +273,7 @@ export const OtpChallenge = model('OtpChallenge', otpChallengeSchema)
 export const CaptchaChallenge = model('CaptchaChallenge', captchaChallengeSchema)
 export const EmailVerification = model('EmailVerification', emailVerificationSchema)
 export const Deposit = model('Deposit', depositSchema)
+export const GatewayPaymentOrder = model('GatewayPaymentOrder', gatewayPaymentOrderSchema)
 export const GatewayConfiguration = model('GatewayConfiguration', gatewayConfigurationSchema)
 export const Withdrawal = model('Withdrawal', withdrawalSchema)
 export const Transfer = model('Transfer', transferSchema)
