@@ -50,6 +50,60 @@ export function verifyGoGoPayFields(fields, secret) {
   return timingSafeEqual(expected, provided)
 }
 
+// Build a pay-in *request payload* only. Does not call the provider, reserve
+// funds, create a live order, or imply provider credential verification.
+export function prepareGoGoPayPayinOrder({
+  merchantId, merchantOrderNumber, amountPaise, customerName,
+  customerMobile, customerEmail, timestamp, signingSecret,
+  notifyUrl = GOGOPAY_CALLBACK_URL, replyType = 'URL',
+}) {
+  const value = (input) => String(input || '').trim()
+  if (!/^T\d{12,25}$/.test(value(merchantId))) throw new TypeError('Invalid merchant ID.')
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(value(merchantOrderNumber))) throw new TypeError('Invalid merchant order ID.')
+  if (!Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > 1_000_000_000) {
+    throw new TypeError('Payment amount must be an integer number of paise within the accepted range.')
+  }
+  const name = value(customerName).replace(/\s+/g, '')
+  if (!/^[A-Za-z]{2,100}$/.test(name)) throw new TypeError('Provider requires an English-letter customer name.')
+  if (!/^\d{10,15}$/.test(value(customerMobile))) throw new TypeError('Invalid customer mobile number.')
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value(customerEmail))) throw new TypeError('Invalid customer email.')
+  if (!/^\d{10,13}$/.test(value(timestamp))) throw new TypeError('Provider timestamp must be supplied explicitly for this verified request.')
+  if (notifyUrl !== GOGOPAY_CALLBACK_URL) throw new TypeError('Callback URL must be the canonical VoltGrow gateway endpoint.')
+  if (replyType !== 'URL') throw new TypeError('The hosted URL response mode is required.')
+  const request = {
+    merchantid: value(merchantId),
+    out_trade_no: value(merchantOrderNumber),
+    total_fee: (amountPaise / 100).toFixed(2),
+    notify_url: notifyUrl,
+    reply_type: replyType,
+    timestamp: value(timestamp),
+    customer_name: name,
+    customer_mobile: value(customerMobile),
+    customer_email: value(customerEmail),
+  }
+  return { ...request, sign: signGoGoPayFields(request, signingSecret) }
+}
+
+export function parseGoGoPayPayinOrderResponse(response) {
+  if (!response || typeof response !== 'object' || Number(response.code) !== 0 ||
+      !response.data || typeof response.data !== 'object') {
+    throw new TypeError('GoGoPay order creation did not succeed.')
+  }
+  const { url, order_number: providerOrderNumber, real_fee: providerAmount } = response.data
+  if (typeof url !== 'string' || url.length > 2048) throw new TypeError('GoGoPay did not return a valid checkout URL.')
+  let parsed
+  try { parsed = new URL(url) } catch { throw new TypeError('Invalid provider checkout URL.') }
+  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+    throw new TypeError('GoGoPay checkout must be hosted on a valid HTTPS URL.')
+  }
+  return {
+    checkoutUrl: parsed.toString(),
+    providerOrderNumber: typeof providerOrderNumber === 'string' ? providerOrderNumber : '',
+    // This is an amount reported by the API, not verified settlement.
+    providerAmount: typeof providerAmount === 'string' ? providerAmount : '',
+  }
+}
+
 // Known from user's pay-in order creation screenshot. This is reference data,
 // not authorization to create real orders; the complete success and query
 // response schemas and pay-in callback statuses still require verification.
