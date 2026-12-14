@@ -54,3 +54,15 @@
 .gogopay-deposit-modal .full-button {margin:18px 0 0;}
 @media (max-width:900px){.gogopay-console-columns{grid-template-columns:1fr;}}
 @media (max-width:420px){.gogopay-amounts{grid-template-columns:1fr;} .gogopay-single-method{flex-wrap:wrap;}}
+
+
+/* Signed GoGoPay order query: read-only administrator diagnostics */
+.gogopay-query-diagnostic { margin-top:22px; padding:19px 0 2px; border-top:1px solid var(--border); }
+.gogopay-query-diagnostic h3 {font-size:17px;letter-spacing:-.03em;margin:9px 0;}
+.gogopay-query-diagnostic>p {font-size:11px;line-height:1.7;color:var(--muted);margin:0;}
+.gogopay-query-diagnostic code {color:var(--accent-strong);font-size:11px;}
+.gogopay-query-diagnostic .gogopay-config-form {gap:11px;margin-top:16px;}
+.gogopay-query-diagnostic .outline-button {padding:13px;border-radius:12px;min-height:44px;}
+.gogopay-query-result {display:flex;flex-direction:column;gap:8px;margin-top:14px;padding:14px 15px;border:1px solid var(--border);border-radius:13px;background:var(--card-soft);font-size:11px;color:var(--text);overflow-wrap:anywhere;}
+.gogopay-query-result strong {color:var(--accent-strong);font-size:13px;}
+.gogopay-query-result small {color:var(--muted);line-height:1.55;}
