@@ -84,7 +84,7 @@ export function prepareGoGoPayPayinOrder({
   return { ...request, sign: signGoGoPayFields(request, signingSecret) }
 }
 
-export function parseGoGoPayPayinOrderResponse(response) {
+export function parseGoGoPayPayinOrderResponse(response, { allowedCheckoutHosts = [] } = {}) {
   if (!response || typeof response !== 'object' || Number(response.code) !== 0 ||
       !response.data || typeof response.data !== 'object') {
     throw new TypeError('GoGoPay order creation did not succeed.')
@@ -95,6 +95,11 @@ export function parseGoGoPayPayinOrderResponse(response) {
   try { parsed = new URL(url) } catch { throw new TypeError('Invalid provider checkout URL.') }
   if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
     throw new TypeError('GoGoPay checkout must be hosted on a valid HTTPS URL.')
+  }
+  // The eventual adapter must supply provider-approved cashier domains.
+  // Never redirect a customer to an arbitrary HTTPS URL from a remote response.
+  if (!Array.isArray(allowedCheckoutHosts) || !allowedCheckoutHosts.includes(parsed.hostname.toLowerCase())) {
+    throw new TypeError('Checkout host is not on the provider-approved allowlist.')
   }
   return {
     checkoutUrl: parsed.toString(),
