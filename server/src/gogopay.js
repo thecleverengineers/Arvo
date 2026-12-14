@@ -53,13 +53,13 @@ export function validateGatewayOrigin(value) {
 
 // A payout disburses merchant money. It must never be invoked for a customer
 // deposit (pay-in). The screenshots received for /payout/* are payout docs.
-export function assertDepositEndpoint(url) {
+export function assertVerifiedDepositEndpoint(url, verifiedPaths = []) {
   const endpoint = new URL(url)
   validateGatewayOrigin(endpoint.origin)
   if (endpoint.pathname.startsWith('/payout/') || endpoint.pathname === '/payout') {
     throw Object.assign(new Error('Payout API endpoints cannot be used for customer deposits.'), { status: 400 })
   }
-  if (!endpoint.pathname.startsWith('/payin/')) {
+  if (!Array.isArray(verifiedPaths) || !verifiedPaths.includes(endpoint.pathname)) {
     throw Object.assign(new Error('The GoGoPay pay-in endpoint must be verified against the provider documentation.'), { status: 400 })
   }
   return endpoint.toString()
