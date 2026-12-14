@@ -182,6 +182,9 @@ const gatewayConfigurationSchema = new Schema({
   lastConnectionTestAt: { type: Date, default: null },
   lastConnectionTestOk: { type: Boolean, default: false },
   lastConnectionTestMessage: { type: String, maxlength: 200, default: '' },
+  lastSignatureTestAt: { type: Date, default: null },
+  lastSignatureTestOk: { type: Boolean, default: false },
+  lastSignatureTestMessage: { type: String, maxlength: 200, default: '' },
   updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true })
 
