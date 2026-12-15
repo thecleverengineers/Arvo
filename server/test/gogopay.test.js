@@ -29,37 +29,32 @@ test('gateway never activates based on merchant settings or credentials alone', 
   assert.equal(adminStatus.prerequisites.apiConfigured, true)
   assert.equal(adminStatus.prerequisites.signingKeyConfigured, true)
   assert.equal(adminStatus.prerequisites.protocolVerified, true, 'code is implemented; the live provider has not yet been verified')
-  assert.equal(adminStatus.prerequisites.callbacksVerified, false)
-  assert.equal(adminStatus.prerequisites.sandboxTestPassed, false)
+  assert.equal(Object.hasOwn(adminStatus.prerequisites, 'providerApproved'), false)
+  assert.equal(Object.hasOwn(adminStatus.prerequisites, 'sandboxTestPassed'), false)
   assert.equal(JSON.stringify(publicStatus).includes('T814321724353187'), false)
   assert.equal(JSON.stringify(publicStatus).includes('test-not-a-production-key'), false)
 })
 
-test('live collection requires provider approval, verified callback, real settlement and admin activation together', () => {
+test('direct GoGoPay activation requires merchant readiness and admin switch, NOT provider approval or a canary', () => {
   process.env.GOGOPAY_CONFIG_ENCRYPTION_KEY = '39'.repeat(32)
-  const approved = {
-    merchantId:'T814321724353187',
-    apiBase:'https://v202509.gogopay.live',
+  const configured = {
+    merchantId: 'T814321724353187',
+    apiBase: 'https://v202509.gogopay.live',
     requestedEnabled: true,
     lastSignatureTestOk: true,
     lastConnectionTestOk: true,
-    providerApprovedAt: new Date(),
-    providerApprovalReference: 'provider-ticket-verified-123',
-    lastLivePayinCallbackAt: new Date(),
-    lastLiveSettlementAt: new Date(),
-    lastLiveSettlementOrderId: '507f1f77bcf86cd799439011',
-    lastLiveSettlementAmountPaise: 10000,
+    // Intentionally no provider approval and no live callback/settlement evidence.
   }
-  const ready = gogopayConfiguration({ record:approved, hasSigningKey:true, forAdmin:true })
-  assert.equal(ready.enabled,true)
-  assert.equal(ready.readyToActivate,true)
-  assert.equal(gogopayConfiguration({record:{...approved,requestedEnabled:false},hasSigningKey:true}).enabled,false)
-  for(const field of ['providerApprovedAt','lastLivePayinCallbackAt','lastLiveSettlementAt','lastLiveSettlementOrderId']){
-    const missing = {...approved}
-    missing[field] = null
-    assert.equal(gogopayConfiguration({record:missing,hasSigningKey:true}).enabled,false, field)
-  }
-  assert.equal(gogopayConfiguration({record:{...approved,lastSignatureTestOk:false},hasSigningKey:true}).enabled,false)
+  const ready = gogopayConfiguration({ record: configured, hasSigningKey: true, forAdmin: true })
+  assert.equal(ready.enabled, true)
+  assert.equal(ready.readyToActivate, true)
+  assert.equal(ready.status, 'active')
+  assert.equal(Object.hasOwn(ready.prerequisites,'providerApproved'), false)
+  assert.equal(gogopayConfiguration({record:{...configured,requestedEnabled:false},hasSigningKey:true}).enabled,false)
+  assert.equal(gogopayConfiguration({record:{...configured,lastSignatureTestOk:false},hasSigningKey:true}).enabled,false)
+  assert.equal(gogopayConfiguration({record:{...configured,lastConnectionTestOk:false},hasSigningKey:true}).enabled,false)
+  assert.equal(gogopayConfiguration({record:{...configured,merchantId:'T123'},hasSigningKey:true}).enabled,false)
+  assert.equal(gogopayConfiguration({record:{...configured,apiBase:'https://example.com'},hasSigningKey:true}).enabled,false)
 })
 
 test('merchant credentials encrypt with authenticated AES-GCM and do not leak', () => {
