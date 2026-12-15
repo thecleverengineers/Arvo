@@ -1321,6 +1321,8 @@ function CaptchaField({ captcha, answer, onAnswer, onRefresh, disabled }) {
 
 function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, notify }) {
   const [amount, setAmount] = useState('')
+  const [payerName, setPayerName] = useState(user?.name || '')
+  const [payerEmail, setPayerEmail] = useState(user?.email || '')
   const [requestKey, setRequestKey] = useState(newRequestKey)
   const [methodKey, setMethodKey] = useState(methods[0]?.key || '')
   const [paymentReference, setPaymentReference] = useState('')
@@ -1342,10 +1344,29 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
         <div className="gogopay-single-method"><span className="gogopay-single-icon"><Icon name="wallet" size={21}/></span><div><strong>GoGoPay online payment</strong><small>{gateway?.enabled ? 'Secure hosted checkout' : 'Awaiting merchant verification and activation'}</small></div><span className={'gogopay-status-pill ' + (gateway?.enabled ? 'is-live' : '')}>{gateway?.enabled ? 'Available' : 'Unavailable'}</span></div>
         <label className="field-label" htmlFor="gogopay-deposit-amount">Deposit amount (INR)</label>
         <input className="form-input" id="gogopay-deposit-amount" type="number" min="1" step="0.01" placeholder="Enter deposit amount" value={amount} onChange={event => setAmount(event.target.value)} disabled={!gateway?.enabled}/>
-        <button className="primary-button full-button" type="button" disabled={!gateway?.enabled || !Number(amount) || Number(amount) <= 0} onClick={async () => {
+        <div className="gogopay-payer-details">
+          <label className="field-label" htmlFor="gogopay-payer-name">Name for payment</label>
+          <input className="form-input" id="gogopay-payer-name" type="text" autoComplete="name" maxLength="100" placeholder="Full name (English letters)" value={payerName} onChange={event => setPayerName(event.target.value)} disabled={!gateway?.enabled}/>
+          <label className="field-label" htmlFor="gogopay-payer-email">Email for payment</label>
+          <input className="form-input" id="gogopay-payer-email" type="email" inputMode="email" autoComplete="email" maxLength="254" placeholder="name@example.com" value={payerEmail} onChange={event => setPayerEmail(event.target.value)} disabled={!gateway?.enabled}/>
+          <small>Required by GoGoPay for order creation. Your verified mobile number is supplied securely from your account.</small>
+        </div>
+        <button className="primary-button full-button" type="button" disabled={!gateway?.enabled || busy || !Number(amount) || Number(amount) <= 0} onClick={async () => {
+          if (!/^[A-Za-z ]{2,100}$/.test(payerName.trim())) {
+            setError('Enter your name using English letters before continuing.')
+            return
+          }
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim())) {
+            setError('Enter a valid payment email address before continuing.')
+            return
+          }
           setBusy(true); setError('')
           try {
-            const response = await api('/payment-gateways/gogopay/checkout', { method: 'POST', body: { amount }, headers: { 'Idempotency-Key': requestKey } })
+            const response = await api('/payment-gateways/gogopay/checkout', {
+              method: 'POST',
+              body: { amount, customerName: payerName.trim(), customerEmail: payerEmail.trim() },
+              headers: { 'Idempotency-Key': requestKey },
+            })
             // The provider's original PHP integration posts the signed order
             // as a browser HTML form. Never redirect using a user-supplied URL.
             if (response?.actionUrl !== 'https://v202509.gogopay.live/payin/unifiedorder' ||
