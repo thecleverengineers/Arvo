@@ -66,8 +66,8 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
   const name = String(user.name || '').replace(/\s+/g, '')
   const email = String(user.email || '')
   if (!/^[A-Za-z]{2,100}$/.test(name) || !/^\d{10}$/.test(mobile) ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !user.emailVerifiedAt) {
-    throw paymentError('Please complete your English-letter name, verified email and mobile in your profile before depositing.', 400)
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw paymentError('Enter an English-letter name, a valid email address and a mobile number in your profile before depositing.', 400)
   }
   const payment = await withTransaction(async session => {
     const previous = await GatewayPaymentOrder.findOne({ userId: user._id, requestKey }).session(session)
