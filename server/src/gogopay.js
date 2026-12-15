@@ -284,45 +284,35 @@ export function assertVerifiedDepositEndpoint(url, verifiedPaths = []) {
   return endpoint.toString()
 }
 
+// GoGoPay's supplied PHP API does not require a separately entered merchant
+// approval reference, a sandbox payment, or a signed callback BEFORE checkout.
+// The merchant controls activation after configuring credentials and local
+// operational checks. Every wallet credit STILL requires a separately signed,
+// successful /payin/query response matching a persisted local payment order.
 export function gogopayConfiguration({ forAdmin = false, record = null, hasSigningKey = false } = {}) {
   const merchantId = record?.merchantId || String(process.env.GOGOPAY_MERCHANT_ID || '').trim()
   const apiBase = record?.apiBase || String(process.env.GOGOPAY_API_BASE || GOGOPAY_API_ORIGIN).trim()
-  const merchantConfigured = /^T\d{12,25}$/.test(merchantId)
-  const apiConfigured = apiBase === GOGOPAY_API_ORIGIN
-  const signingKeyConfigured = hasSigningKey || Boolean(record?.signingKeyEncrypted) || Boolean(process.env.GOGOPAY_SIGNING_KEY)
-  // A live payment canary and a signed provider callback must have been
-  // observed for THIS merchant since the last key rotation/config change.
-  const liveSettlementVerified = Boolean(record?.lastLiveSettlementAt && record?.lastLiveSettlementOrderId &&
-    record?.lastLiveSettlementAmountPaise > 0)
-  const callbacksVerified = Boolean(record?.lastLivePayinCallbackAt)
-  const providerApproved = Boolean(record?.providerApprovedAt && record?.providerApprovalReference)
   const prerequisites = {
-    merchantConfigured,
-    apiConfigured,
+    merchantConfigured: /^T\\d{12,25}$/.test(merchantId),
+    apiConfigured: apiBase === GOGOPAY_API_ORIGIN,
     encryptionReady: gatewayEncryptionReady(),
-    signingKeyConfigured,
+    signingKeyConfigured: hasSigningKey || Boolean(record?.signingKeyEncrypted) || Boolean(process.env.GOGOPAY_SIGNING_KEY),
     localSignatureTestPassed: Boolean(record?.lastSignatureTestOk),
     connectionTestPassed: Boolean(record?.lastConnectionTestOk),
-    protocolVerified: PAYIN_IMPLEMENTATION_READY, // code readiness only
-    providerApproved,
-    callbacksVerified,
-    liveSettlementVerified,
-    // Kept for backward compatibility with the original admin checklist.
-    sandboxTestPassed: liveSettlementVerified,
+    protocolVerified: PAYIN_IMPLEMENTATION_READY,
   }
-  const requiredChecks = ['merchantConfigured','apiConfigured','encryptionReady','signingKeyConfigured',
-    'localSignatureTestPassed','connectionTestPassed','protocolVerified','providerApproved','callbacksVerified',
-    'liveSettlementVerified']
-  const ready = requiredChecks.every(key => prerequisites[key] === true)
+  const ready = Object.values(prerequisites).every(Boolean)
   const enabled = ready && Boolean(record?.requestedEnabled)
   return {
     id: GOGOPAY_METHOD_KEY,
     label: 'GoGoPay',
     enabled,
-    status: enabled ? 'active' : ready ? 'ready_for_admin_activation' : 'awaiting_live_provider_verification',
-    reason: enabled ? 'GoGoPay signed pay-in collection and automatic wallet reconciliation are active.' :
-      ready ? 'Provider approval, signed callback and real settlement evidence are recorded. Administrator activation is required.' :
-      'Complete provider approval, an authenticated live pay-in callback and a real wallet settlement verification before enabling public collection.',
+    status: enabled ? 'active' : ready ? 'ready_for_admin_activation' : 'configuration_incomplete',
+    reason: enabled
+      ? 'Signed GoGoPay collection checkout is enabled. Wallet credit requires an independently verified successful pay-in query.'
+      : ready
+        ? 'Merchant credentials and local gateway checks are configured. Enable collection from the administrator panel.'
+        : 'Configure merchant credentials, test signing and verify provider connectivity before enabling checkout.',
     ...(forAdmin ? {
       merchantId, apiBase,
       channel: record?.channel || '',
@@ -335,8 +325,6 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
       lastConnectionTestMessage: record?.lastConnectionTestMessage || '',
       lastSignatureTestAt: record?.lastSignatureTestAt || null,
       lastSignatureTestMessage: record?.lastSignatureTestMessage || '',
-      providerApprovalReference: record?.providerApprovalReference || '',
-      providerApprovedAt: record?.providerApprovedAt || null,
       lastLivePayinCallbackAt: record?.lastLivePayinCallbackAt || null,
       lastLiveSettlementAt: record?.lastLiveSettlementAt || null,
       lastLiveSettlementOrderId: record?.lastLiveSettlementOrderId || null,
