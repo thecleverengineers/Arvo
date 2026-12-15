@@ -93,7 +93,14 @@ router.post('/payment-gateways/gogopay/checkout', requireAuth, checkoutLimiter, 
   if (!requestKey) return
   const amountPaise = toPaise(req.body?.amount)
   if (!amountPaise) return res.status(400).json(amountError)
-  const result = await createGoGoPayOrder({ user: req.user, requestKey, amountPaise })
+  const customerName = typeof req.body?.customerName === 'string' ? req.body.customerName : ''
+  const customerEmail = typeof req.body?.customerEmail === 'string' ? req.body.customerEmail : ''
+  if (customerName.length > 100 || customerEmail.length > 254) {
+    return res.status(400).json({ error: 'Customer name or email exceeds the allowed length.' })
+  }
+  const result = await createGoGoPayOrder({
+    user: req.user, requestKey, amountPaise, customerName, customerEmail,
+  })
   return res.status(201).json(result)
 }))
 
