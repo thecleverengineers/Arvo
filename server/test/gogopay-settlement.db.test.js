@@ -5,7 +5,8 @@ import {
   User, Deposit, GatewayPaymentOrder, GatewayConfiguration, Wallet, LedgerEntry,
   AuditLog, PlatformSettings,
 } from '../src/models.js'
-import { applyVerifiedGoGoPaySettlement } from '../src/gogopay-settlement.js'
+import { applyVerifiedGoGoPaySettlement, createGoGoPayOrder, getGatewayMerchant } from '../src/gogopay-settlement.js'
+import { encryptGatewaySecret, verifyGoGoPayFields } from '../src/gogopay.js'
 
 const uri = process.env.TEST_MONGO_URI
 
@@ -20,12 +21,45 @@ if (!uri) {
         User.init(), Deposit.init(), GatewayPaymentOrder.init(),
         Wallet.init(), LedgerEntry.init(), AuditLog.init(), PlatformSettings.init(), GatewayConfiguration.init(),
       ])
-      const u = await User.create({ mobile: '9000000042', referralCode: 'CIREF0042' })
+      process.env.GOGOPAY_CONFIG_ENCRYPTION_KEY = 'ab'.repeat(32)
+      const signingKey = 'ci-only-merchant-signature-key'
+      const u = await User.create({
+        mobile: '9000000042', referralCode: 'CIREF0042',
+        name: 'Example Member', email: 'member@example.test',
+      })
       const gateway = await GatewayConfiguration.create({
         key:'gogopay', merchantId:'T814321724353187',
-        requestedEnabled: true, providerApprovalReference:'merchant-approved-123',
-        providerApprovedAt: new Date(),
+        apiBase:'https://v202509.gogopay.live',
+        requestedEnabled: true, lastSignatureTestOk: true,
+        lastConnectionTestOk: true,
+        signingKeyEncrypted:encryptGatewaySecret(signingKey),
       })
+
+      // Regression: public config intentionally hides prerequisites. The
+      // production merchant loader must request the internal view, not crash
+      // before issuing a signed checkout or reconciling an existing order.
+      const { record: selectedMerchant, signingSecret } = await getGatewayMerchant({ requireEnabled:true })
+      assert.equal(selectedMerchant.merchantId, 'T814321724353187')
+      assert.equal(signingSecret, signingKey)
+      const checkout = await createGoGoPayOrder({
+        user:u, requestKey:'ci-checkout-original100', amountPaise:10000,
+      })
+      assert.equal(checkout.actionUrl,'https://v202509.gogopay.live/payin/unifiedorder')
+      assert.equal(checkout.fields.total_fee,'100.00')
+      assert.equal(checkout.fields.out_trade_no,checkout.merchantOrderNumber)
+      assert.equal(verifyGoGoPayFields(checkout.fields, signingKey),true)
+      assert.equal(await GatewayPaymentOrder.countDocuments({
+        merchantOrderNumber:checkout.merchantOrderNumber
+      }),1)
+      const repeat = await createGoGoPayOrder({
+        user:u, requestKey:'ci-checkout-original100', amountPaise:10000,
+      })
+      assert.equal(repeat.merchantOrderNumber,checkout.merchantOrderNumber)
+      await assert.rejects(() => createGoGoPayOrder({
+        user:u, requestKey:'ci-checkout-original100', amountPaise:20000,
+      }), /already been used/)
+      assert.equal(await Wallet.countDocuments({userId:u._id}),0,
+        'starting checkout must not credit or create a wallet')
       const orderNo = 'VGTESTSETTLE00042'
       const dep = await Deposit.create({
         userId: u._id, requestKey: 'ci-request-00042', amountPaise: 12500,
