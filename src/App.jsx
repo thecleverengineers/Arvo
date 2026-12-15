@@ -1497,38 +1497,6 @@ function AdminPlanTerms({ plan, busy, onSave }) {
   </div>
 }
 
-// Browser POST only; merchant signing secrets are generated and retained on
-// the API, never constructed in the browser.
-function submitSignedGoGoPayForm(response) {
-  if (response?.actionUrl !== 'https://v202509.gogopay.live/payin/unifiedorder' ||
-      !response.fields || typeof response.fields !== 'object' || Array.isArray(response.fields)) {
-    throw new Error('Provider did not return the documented hosted payment form.')
-  }
-  const expected = ['merchantid','out_trade_no','total_fee','notify_url','timestamp',
-    'customer_name','customer_mobile','customer_email','sign']
-  const keys = Object.keys(response.fields)
-  if (expected.some(key => !keys.includes(key)) ||
-      keys.some(key => ![...expected,'reply_type'].includes(key)) ||
-      response.fields.notify_url !== 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook' ||
-      !/^[a-f0-9]{32}$/i.test(response.fields.sign)) {
-    throw new Error('Payment fields or callback URL failed validation.')
-  }
-  const form = document.createElement('form')
-  form.action = response.actionUrl
-  form.method = 'POST'
-  form.style.display = 'none'
-  for (const [name, value] of Object.entries(response.fields)) {
-    if (typeof value !== 'string') throw new Error('Payment form contained an invalid field.')
-    const input = document.createElement('input')
-    input.type = 'hidden'
-    input.name = name
-    input.value = value
-    form.appendChild(input)
-  }
-  document.body.appendChild(form)
-  form.submit()
-}
-
 function GoGoPayAdminPanel({ initial, notify }) {
   const [gateway, setGateway] = useState(initial || null)
   const [form, setForm] = useState({
@@ -1544,10 +1512,6 @@ function GoGoPayAdminPanel({ initial, notify }) {
   const [queryResult, setQueryResult] = useState(null)
   const [queryBusy, setQueryBusy] = useState(false)
   const [queryError, setQueryError] = useState('')
-  const [providerReference, setProviderReference] = useState(initial?.providerApprovalReference || '')
-  const [approvalConfirmed, setApprovalConfirmed] = useState(false)
-  const [liveAmount, setLiveAmount] = useState('')
-  const [liveBusy, setLiveBusy] = useState(false)
   const [recentOrders, setRecentOrders] = useState([])
   const [busy, setBusy] = useState(false)
   const [resultMessage, setResultMessage] = useState('')
@@ -1563,7 +1527,6 @@ function GoGoPayAdminPanel({ initial, notify }) {
       minAmount: String(initial.minAmount ?? 100),
       maxAmount: String(initial.maxAmount ?? 100000),
     })
-    if (initial.providerApprovalReference) setProviderReference(initial.providerApprovalReference)
   }, [initial])
 
   async function loadRealOrders() {
@@ -1595,30 +1558,6 @@ function GoGoPayAdminPanel({ initial, notify }) {
     if (saved) setSigningSecret('')
   }
 
-  async function saveProviderApproval(event) {
-    event.preventDefault()
-    const result = await send('/admin/gogopay/provider-approval', 'POST', {
-      reference: providerReference.trim(),
-      confirmedWithProvider: approvalConfirmed,
-    }, 'Provider onboarding confirmation recorded.')
-    if (result) setApprovalConfirmed(false)
-  }
-
-  async function startLiveVerification(event) {
-    event.preventDefault()
-    if (!window.confirm('This will open a REAL GoGoPay checkout and may charge your payment method. Continue only with provider approval.')) return
-    setLiveBusy(true); setResultError(''); setResultMessage('')
-    try {
-      const checkout = await api('/admin/gogopay/live-checkout', {
-        method: 'POST',
-        body: { amount: liveAmount, requestKey: newRequestKey(), confirmRealPayment: true },
-      })
-      await loadRealOrders()
-      submitSignedGoGoPayForm(checkout)
-    } catch (error) { setResultError(error.message) }
-    finally { setLiveBusy(false) }
-  }
-
   async function reconcileRealOrder(merchantOrderNumber) {
     const result = await send('/admin/gogopay/reconcile-order', 'POST', {
       merchantOrderNumber,
@@ -1648,9 +1587,6 @@ function GoGoPayAdminPanel({ initial, notify }) {
     ['Local MD5 signing test', gateway?.prerequisites?.localSignatureTestPassed],
     ['Provider connection', gateway?.prerequisites?.connectionTestPassed],
     ['Signed pay-in integration', gateway?.prerequisites?.protocolVerified],
-    ['Provider onboarding acknowledged', gateway?.prerequisites?.providerApproved],
-    ['Actual signed pay-in callback', gateway?.prerequisites?.callbacksVerified],
-    ['Real deposit credited once', gateway?.prerequisites?.liveSettlementVerified],
   ]
   const readyToActivate = checks.every(([, ok]) => ok)
   return <div className="gogopay-console">
@@ -1685,43 +1621,27 @@ function GoGoPayAdminPanel({ initial, notify }) {
       </section>
       <section className="admin-form-card">
         <span className="eyebrow">READINESS & ACTIVATION</span><h3>Gateway checklist</h3>
-        <p>Only a provider-verified payment flow can be activated. A reachable API host does not confirm that money has been collected.</p>
+        <p>GoGoPay activation uses merchant credentials, local signing checks and HTTPS connectivity. It does not require a separate approval reference. Wallet balances change only after a verified successful payment query.</p>
         <div className="gogopay-checklist">{checks.map(([title, ok]) => <div key={title}><span className={ok ? 'gogopay-check-yes' : 'gogopay-check-no'}>{ok ? '✓' : '○'}</span><span>{title}</span><strong>{ok ? 'Ready' : 'Pending'}</strong></div>)}</div>
         <div className="gogopay-activation-actions">
           <button type="button" className="outline-button" disabled={busy} onClick={() => send('/admin/gogopay/check', 'POST', {}, 'Connectivity test completed')}>Test provider host reachability</button>
           <button type="button" className="outline-button" disabled={busy} onClick={() => send('/admin/gogopay/signature-check', 'POST', {}, 'Local MD5 signature self-test completed')}>Test saved signing secret (offline)</button>
-          <div className="gogopay-query-diagnostic">
-            <span className="eyebrow">PROVIDER ONBOARDING</span>
-            <h3>Merchant approval reference</h3>
-            <p>Record the onboarding ticket or merchant approval reference issued by GoGoPay. This is your administrative attestation, not an automated verification by the provider.</p>
-            <form onSubmit={saveProviderApproval} className="gogopay-config-form">
-              <label>Approval / onboarding reference<input className="form-input" value={providerReference} onChange={e => setProviderReference(e.target.value)} minLength={6} maxLength={120} required placeholder="GoGoPay approval ticket or ID"/></label>
-              <label className="checkbox-row"><input type="checkbox" checked={approvalConfirmed} onChange={e => setApprovalConfirmed(e.target.checked)}/> GoGoPay has explicitly approved this merchant for live INR collection.</label>
-              <button className="outline-button" type="submit" disabled={busy || !approvalConfirmed || providerReference.trim().length < 6}>Record provider confirmation</button>
-            </form>
-            {gateway?.providerApprovedAt && <small>Recorded {new Date(gateway.providerApprovedAt).toLocaleString('en-IN')} · {gateway.providerApprovalReference}</small>}
-          </div>
-          <div className="gogopay-query-diagnostic">
-            <span className="eyebrow">REAL-MONEY LIVE VERIFICATION</span>
-            <h3>Verify actual collection and wallet credit</h3>
-            <p>Only administrators can initiate this real provider checkout before public activation. Funds are credited to your own wallet after signed provider confirmation. Maximum ₹1,000. This is not a simulated payment.</p>
-            <form onSubmit={startLiveVerification} className="gogopay-config-form">
-              <label>Actual payment amount (INR)<input className="form-input" type="number" min={gateway?.minAmount || 1} max={Math.min(gateway?.maxAmount || 1000, 1000)} step="0.01" value={liveAmount} onChange={e => setLiveAmount(e.target.value)} required placeholder="100.00"/></label>
-              <button className="outline-button" type="submit" disabled={liveBusy || busy || !gateway?.prerequisites?.providerApproved || !gateway?.prerequisites?.signingKeyConfigured}>{liveBusy ? 'Opening GoGoPay…' : 'Open real payment checkout'}</button>
-            </form>
-            {recentOrders.length > 0 && <div className="gogopay-live-orders">
-              <strong>Live verification orders</strong>
+          {recentOrders.length > 0 && <div className="gogopay-query-diagnostic">
+            <span className="eyebrow">PAYMENT RECONCILIATION</span>
+            <h3>Recent GoGoPay orders</h3>
+            <p>Only a signed, matching successful pay-in query can credit a wallet. You can verify a saved order again without posting another credit.</p>
+            <div className="gogopay-live-orders">
               {recentOrders.map(order => <div className="gogopay-live-order" key={order.merchantOrderNumber}>
                 <span><b>{order.merchantOrderNumber}</b> · ₹{(order.amountPaise / 100).toFixed(2)} · {order.status}</span>
-                <small>{order.callbackVerifiedAt ? 'Signed callback received' : 'Callback not yet received'}</small>
-                <button className="text-button" type="button" disabled={busy} onClick={() => reconcileRealOrder(order.merchantOrderNumber)}>Verify signed payment status</button>
+                <small>{order.callbackVerifiedAt ? 'Signed callback received' : 'Awaiting callback / inquiry'}</small>
+                <button className="text-button" type="button" disabled={busy} onClick={() => reconcileRealOrder(order.merchantOrderNumber)}>Reconcile signed status</button>
               </div>)}
-            </div>}
-          </div>
+            </div>
+          </div>}
           <button type="button" className="primary-button" disabled={busy || !readyToActivate || gateway?.enabled} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: true }, 'Gateway activated')}>Activate GoGoPay</button>
           <button type="button" className="outline-button" disabled={busy || !(gateway?.enabled || gateway?.requestedEnabled)} onClick={() => send('/admin/gogopay/activation', 'PATCH', { enabled: false }, 'Gateway deactivated')}>Deactivate</button>
         </div>
-        <p className="gogopay-activation-warning">Public payments are enabled only after a provider-approved real checkout produces an authenticated <strong>pay-in (代收)</strong> callback and an independently signed successful order query. Settled funds are posted atomically to the wallet. <strong>/payout/*</strong> must never be used for customer deposits. Host the API on an always-on paid service before enabling customer collections.</p>
+        <p className="gogopay-activation-warning">GoGoPay does not require an approval reference in its supplied PHP protocol. Activating checkout allows actual deposits; funds are credited <strong>only</strong> after independent signed <strong>/payin/query</strong> verification of the exact local order and amount. Duplicate credits are blocked. <strong>/payout/*</strong> is never used for deposits. An always-on backend and scheduler are recommended for reliable payment notification processing.</p>
         {gateway?.lastConnectionTestAt && <p className="gogopay-last-test">Provider host check: {new Date(gateway.lastConnectionTestAt).toLocaleString('en-IN')} · {gateway.lastConnectionTestMessage}</p>}
         {gateway?.lastSignatureTestAt && <p className="gogopay-last-test">Offline signing self-test: {new Date(gateway.lastSignatureTestAt).toLocaleString('en-IN')} · {gateway.lastSignatureTestMessage}</p>}
         {gateway?.lastLiveSettlementAt && <p className="gogopay-last-test">Real settlement verified: {new Date(gateway.lastLiveSettlementAt).toLocaleString('en-IN')} · signed collection callback {gateway?.lastLivePayinCallbackAt ? 'received' : 'still pending'}.</p>}
