@@ -45,7 +45,9 @@ export function verifyGoGoPayPayinCallback(body, { merchantId, signingSecret, or
 export async function getGatewayMerchant({ requireEnabled = false } = {}) {
   const record = await GatewayConfiguration.findOne({ key: 'gogopay' }).select('+signingKeyEncrypted')
   if (!record) throw paymentError('GoGoPay merchant configuration is missing.', 503)
-  const readiness = gogopayConfiguration({ record, hasSigningKey: Boolean(record.signingKeyEncrypted) })
+  // The public view intentionally omits prerequisites. Server-side payment
+  // and reconciliation handlers MUST request the internal/admin readiness view.
+  const readiness = gogopayConfiguration({ forAdmin: true, record, hasSigningKey: Boolean(record.signingKeyEncrypted) })
   if (requireEnabled && !readiness.enabled) throw paymentError('GoGoPay is not yet enabled for payment collection.', 503)
   const signingSecret = record.signingKeyEncrypted
     ? decryptGatewaySecret(record.signingKeyEncrypted)
