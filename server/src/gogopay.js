@@ -293,7 +293,7 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
   const merchantId = record?.merchantId || String(process.env.GOGOPAY_MERCHANT_ID || '').trim()
   const apiBase = record?.apiBase || String(process.env.GOGOPAY_API_BASE || GOGOPAY_API_ORIGIN).trim()
   const prerequisites = {
-    merchantConfigured: /^T\\d{12,25}$/.test(merchantId),
+    merchantConfigured: /^T\d{12,25}$/.test(merchantId),
     apiConfigured: apiBase === GOGOPAY_API_ORIGIN,
     encryptionReady: gatewayEncryptionReady(),
     signingKeyConfigured: hasSigningKey || Boolean(record?.signingKeyEncrypted) || Boolean(process.env.GOGOPAY_SIGNING_KEY),
