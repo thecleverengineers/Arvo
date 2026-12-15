@@ -78,3 +78,10 @@
 .gogopay-live-order small {color:var(--muted);}
 .gogopay-live-order .text-button {padding:3px 0;text-decoration:underline;text-underline-offset:2px;}
 @media(min-width:600px){.gogopay-live-order {flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;}}
+
+
+/* GoGoPay needs contact details even for phone-only VoltGrow registrations. */
+.gogopay-payer-details {display:flex;flex-direction:column;gap:8px;margin-top:16px;}
+.gogopay-payer-details .field-label {margin-top:5px;}
+.gogopay-payer-details .form-input {min-height:46px;width:100%;}
+.gogopay-payer-details small {font-size:11px;line-height:1.6;color:var(--muted);margin-top:2px;}
