@@ -59,14 +59,17 @@ export async function getGatewayMerchant({ requireEnabled = false } = {}) {
 
 // Persistent idempotency mapping is created in the SAME transaction as the
 // visible Deposit. No browser response can make an orphaned payment order.
-export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
+export async function createGoGoPayOrder({ user, requestKey, amountPaise, customerName = '', customerEmail = '' }) {
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(requestKey)) throw paymentError('A valid idempotency key is required.', 400)
   if (!Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > 1_000_000_000) throw paymentError('Invalid deposit amount.', 400)
   const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
   if (amountPaise < record.minAmount * 100 || amountPaise > record.maxAmount * 100) throw paymentError('Deposit amount exceeds the configured merchant limits.', 400)
   const mobile = String(user.mobile || '')
-  const name = String(user.name || '').replace(/\s+/g, '')
-  const email = String(user.email || '')
+  // VoltGrow registration only requires a phone number, so collect any
+  // missing pay-in payer details at checkout instead of requiring users to
+  // have already completed an unrelated profile or email OTP flow.
+  const name = String(customerName || user.name || '').trim().replace(/\s+/g, '')
+  const email = String(customerEmail || user.email || '').trim().toLowerCase()
   if (!/^[A-Za-z]{2,100}$/.test(name) || !/^\d{10}$/.test(mobile) ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw paymentError('Enter an English-letter name, a valid email address and a mobile number in your profile before depositing.', 400)
