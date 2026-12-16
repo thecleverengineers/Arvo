@@ -393,6 +393,10 @@ export function assertVerifiedDepositEndpoint(url, verifiedPaths = []) {
 export function gogopayConfiguration({ forAdmin = false, record = null, hasSigningKey = false } = {}) {
   const merchantId = record?.merchantId || String(process.env.GOGOPAY_MERCHANT_ID || '').trim()
   const apiBase = record?.apiBase || String(process.env.GOGOPAY_API_BASE || GOGOPAY_API_ORIGIN).trim()
+  const rejectedHost = record?.lastCheckoutHost || ''
+  const explicitlyTrustedHosts = String(process.env.GOGOPAY_CHECKOUT_HOSTS || '')
+    .split(',').map(host => host.trim().toLowerCase()).filter(Boolean)
+  const checkoutHostTrustRequired = record?.lastPayinErrorCode === 'CHECKOUT_HOST_NOT_ALLOWED'
   const prerequisites = {
     merchantConfigured: /^T\d{12,25}$/.test(merchantId),
     apiConfigured: apiBase === GOGOPAY_API_ORIGIN,
@@ -401,6 +405,8 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
     localSignatureTestPassed: Boolean(record?.lastSignatureTestOk),
     connectionTestPassed: Boolean(record?.lastConnectionTestOk),
     protocolVerified: PAYIN_IMPLEMENTATION_READY,
+    cashierHostTrusted: !checkoutHostTrustRequired ||
+      isTrustedGoGoPayCheckoutHost(rejectedHost, explicitlyTrustedHosts),
   }
   const ready = Object.values(prerequisites).every(Boolean)
   const lastCheckoutError = record?.lastPayinErrorCode || ''
