@@ -44,7 +44,7 @@ Set `ADMIN_MOBILE` to the administrator's 10-digit number. That account receives
 
 ### Money movement and plans
 
-Deposit requests wait for admin confirmation of the external payment reference. Withdrawals reserve the user's available balance and require admin review; payout is recorded after an administrator confirms it. Internal wallet transfers and plan application acceptance use MongoDB transactions. Use MongoDB Atlas or another replica-set deployment for those transactions. Deposit methods currently show administrator-managed payment instructions; no payment gateway or payout provider is connected.
+Wallet deposits use GoGoPay pay-in collection exclusively when the merchant gateway is active. A new checkout is created server-side; only an independently signed and verified successful pay-in query can post the matching wallet credit, and the deposit and ledger are committed atomically. Rejected/unknown provider orders do not credit wallets. Withdrawals reserve the user's available balance and require administrator review; automated payouts are not integrated. Internal transfers and plan application acceptance use MongoDB transactions, which require a replica-set deployment.
 
 Plans are managed in the admin panel. They have no default return figures or referral commissions. The three-level referral tree records referred accounts; reward rules are not enabled. Publish only products and terms your organisation is authorised to offer, and connect a payment provider only after its merchant account and required regulatory arrangements are in place.
 
@@ -135,120 +135,85 @@ Existing 30-day JWTs older than 30 minutes are rejected after this change. This 
 
 VoltGrow's public website uses `https://www.voltgrow.pro` (with `voltgrow.pro` redirecting to www). The official supplied logo is embedded in `public/voltgrow-logo.svg`, while the cropped VG emblem is in `public/voltgrow-icon.svg`. The URL used for new referral links and email verification is the canonical domain. Vercel forwards `/api/*` to the legacy Render service through `vercel.json`, preserving backend service and cookie identifiers while presenting the VoltGrow brand. Set the Vercel frontend build variable `VITE_API_URL=/api` to use the same-domain reverse proxy. Do not modify existing JWT issuer/audience or cookie names without a deliberate session migration.
 
-## GoGoPay — preparation and current status
+## GoGoPay pay-in — production integration status
 
-Merchant information provided:
-- Merchant ID: `T814321724353187`
-- Provider API origin: `https://v202509.gogopay.live`
-- Private ShowDoc API specification: `https://www.showdoc.com.cn/jltech`
+**As of 16 December 2026:** Merchant `T814321724353187` and the API origin
+`https://v202509.gogopay.live` are configured. Live collection is
+**paused**, because a real customer checkout returned:
 
-The password-protected documentation project index is accessible. It lists
-signing, pay-in order creation, payment callback and payment status query.
-However, the full contents of those pages could not be reliably retrieved.
-The merchant signing key and exact endpoint requirements are also missing.
-
-**GoGoPay is intentionally NOT yet active for payments.** This prevents
-unverified checkout creation, unauthenticated callback credit, false success
-after browser redirects, or accepting unverified transaction references.
-
-The backend integration boundary lives in `server/src/gogopay.js`.
-Its account-independent provider readiness is exposed through
-`GET /api/payment-gateways/gogopay` (requires login), while attempts to
-create a checkout via `POST /api/payment-gateways/gogopay/checkout`
-return HTTP 503 until the complete verified adapter is implemented.
-The `gogopay` method key cannot be used for manual deposit submissions
-or created through administrator payment-method settings.
-
-Render server-only configuration:
-
-```env
-GOGOPAY_MERCHANT_ID=T814321724353187
-GOGOPAY_API_BASE=https://v202509.gogopay.live
+```json
+{"code":1,"message":"No available route","data":[],"errno":13}
 ```
 
-The administrator can see provider configuration readiness in
-**Admin → Settings**. Users can see the gateway's unavailability
-within the deposit modal; existing manual deposit options are unchanged.
+This is an actual response from GoGoPay, not a software installation error.
+The exact cause is not documented in the merchant-provided PHP example.
+Confirm the active INR pay-in channel for this merchant, allowable amounts,
+whether `reply_type=URL` is supported, and any merchant / source-IP routing
+requirements with GoGoPay. The local label `Gpay` is only a configuration
+label; it does not establish that a provider payment route is active.
 
-To enable verified online payments, obtain complete copies of the provider's
-signing, pay-in creation, callback and query documentation and provide the
-merchant signing secret through a secure server-side secret store, not chat
-or frontend code. Confirm INR support, order amount units, callback
-acknowledgement, and test account details. Then implement signature checking,
-order idempotency, amount/currency matching, atomic one-time wallet credits,
-independent reconciliation and negative/security testing before activation.
-Automatic withdrawal/payout integration is not included.
+### Checkout implementation
 
+1. An authenticated user submits an INR amount and an idempotency key to
+   `POST /api/payment-gateways/gogopay/checkout`.
+2. The server validates the merchant and the amount. A `Deposit` and
+   `GatewayPaymentOrder` are created atomically before any provider call.
+3. The server signs the documented `POST /payin/unifiedorder` form using the
+   merchant's encrypted server-side secret, matching the supplied PHP
+   `get_sign()` semantics. Unlike the original PHP browser-form example,
+   the backend requests `reply_type=URL`, parses the provider JSON and
+   accepts only an allowlisted HTTPS hosted cashier URL.
+4. The browser receives only `checkoutUrl` and `merchantOrderNumber`.
+   It never posts directly to the raw order API or exposes the merchant
+   signing key. The URL is stored securely for idempotent retries.
+5. If GoGoPay reports `errno:13`, the backend stops new checkouts and
+   displays a clear provider-route error. Existing orders remain eligible
+   for signed reconciliation. Unknown provider errors never credit wallets.
+6. GoGoPay may host its cashier on an origin other than its API domain;
+   administrators must verify such a cashier domain with the provider
+   and configure the server-only `GOGOPAY_CHECKOUT_HOSTS` environment
+   variable as a comma-separated list of trusted hostnames. Do not add
+   arbitrary domains based only on remote responses.
 
-## GoGoPay — direct pay-in integration (current)
+### Automatic wallet settlement
 
-The GoGoPay merchant PHP example supplied to the developer defines the pay-in
-flow. **No merchant onboarding approval reference, special registration ticket,
-or paid activation canary is required by this application.** An earlier
-onboarding/canary requirement was imposed by VoltGrow and has been removed.
-
-### Production request paths
-
-- Pay-in checkout: browser `POST https://v202509.gogopay.live/payin/unifiedorder`
-  with form fields `merchantid`, `out_trade_no`, `total_fee`,
-  `notify_url`, `timestamp`, `customer_name`, `customer_mobile`,
-  `customer_email` and `sign`. `reply_type` is omitted for the PHP
-  example's default HTML form mode.
-- Signed status inquiry: server `POST https://v202509.gogopay.live/payin/query`
-  with `merchantid`, `out_trade_no`, `timestamp`, `sign`.
-  In the supplied documentation, `payin_ing` is processing,
-  `payin_success` successful and `payin_fail` unsuccessful.
-  `code:0` alone does **not** prove the customer paid.
-- Callback URL, supplied in `notify_url`:
+- `POST /payin/query` sends signed `merchantid`, `out_trade_no`,
+  `timestamp` and `sign`. Only a signed, independently verified
+  `payin_success` response with matching merchant, local order,
+  amount in paise and provider order number authorizes settlement.
+- `payin_ing` means pending and `payin_fail` means failed;
+  `code:0` only means the provider **query** succeeded.
+- The asynchronous callback endpoint is
   `https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook`.
-  Signed callbacks trigger an independent signed pay-in query; a callback
-  by itself never adds money. The exact real-world provider callback
-  payload still needs to be observed in production.
-- The PHP `get_sign()` canonicalizer excludes `sign` and PHP-empty values
-  including `"0"`, sorts ASCII parameter keys, concatenates exact
-  `key=value&` pairs, appends `key=<merchant signing secret>`, then
-  generates lowercase MD5. Keep HTTPS/TLS verification enabled.
-- Do **not** use `/payout/unifiedorder`, `/payout/query` or
-  `payout_success` for deposits.
+  The callback is authenticated and then independently verified by
+  signed server-to-server order inquiry; a callback or browser redirect
+  by itself cannot credit a wallet.
+- A MongoDB transaction accepts the deposit, increases the correct
+  wallet available balance, posts one ledger credit, enqueues applicable
+  referral rewards and writes an audit entry. Unique indices and
+  transaction retries prevent duplicate credit from polling, duplicate
+  callbacks and concurrent requests.
+- Signed background reconciliation and an authenticated customer's
+  Wallet refresh can recover a successful payment when its callback is
+  delayed or missing, even if the merchant later pauses new checkout.
+- Provider reversals are flagged for review and suspend new collection;
+  existing funds are not silently debited.
 
-### Direct activation
+### Tests and remaining third-party dependency
 
-Admin → Payment Gateway → configure merchant settings and encrypted signing
-key → run local signature test → run provider host connectivity check →
-**Activate GoGoPay**. There is no approval reference or paid-customer
-verification required before clicking Activate. The API independently
-validates merchant format, approved provider origin, encryption storage,
-signing-key availability, successful local signature self-test and provider
-host reachability. Only authenticated administrators can change activation.
-Saving or rotating a gateway credential deactivates future checkout; existing
-payments remain eligible for signed reconciliation.
+The GitHub CI suite performs a real MongoDB replica-set transaction test:
+a provider-created checkout, an independently signed simulated
+`payin_success` query, exactly one wallet+ledger credit and an
+idempotent repeat. It also tests `errno:13`, rejected/untrusted cashier
+URLs and mismatched amounts. **These are engineering tests, not evidence
+that GoGoPay has processed any successful real payment.**
 
-### Automatic wallet credit rules
+The vendor's active collection route and the actual callback/checkout URL
+format remain unverified. Public collection must remain suspended until the
+provider confirms the route, and an authorized small transaction completes
+with one credit in VoltGrow and an identifiable success in the merchant
+dashboard. Do not issue test payments repeatedly while GoGoPay returns
+`No available route`. Use an always-on payment backend and independent
+reconciliation scheduler for reliable production collection.
 
-- Create a unique local `GatewayPaymentOrder` and matching `Deposit`
-  in a MongoDB transaction before returning a signed browser checkout form.
-- Only an independent server-originated `/payin/query` success with a valid
-  provider MD5 signature, matching merchant ID, matching local order,
-  matching positive amount in INR paise and valid provider order reference
-  can proceed to settlement.
-- Atomic MongoDB wallet/deposit/ledger posting plus unique indexes prevents
-  double credits from repeated provider callbacks or concurrent queries.
-- Browser wallet refresh, the Express worker, and the optional
-  `/api/internal/gogopay/run` authenticated scheduler can independently
-  reconcile pending orders. Query errors keep orders pending.
-- A later provider reversal or contradictory payment status is flagged for
-  investigation and can suspend new checkouts; money is never silently
-  deducted from a member wallet.
-
-### Deployment and verification
-
-`server/test/gogopay-settlement.db.test.js` exercises an isolated MongoDB
-replica-set settlement, duplicates, concurrent credits and reversal flags.
-Automated database tests are NOT evidence of a real GoGoPay bank settlement.
-Confirm an actual deposit, merchant statement and wallet reconciliation
-before describing the live payment flow as provider-verified.
-
-The Render backend is currently on a Free plan. Its idle suspension and
-in-process timer are not a dependable payment-operations deployment.
-An always-on service and authenticated external reconciliation scheduler are
-strongly recommended for public customer deposits.
+GoGoPay payout APIs (`/payout/*`) are not used for customer wallet deposits.
