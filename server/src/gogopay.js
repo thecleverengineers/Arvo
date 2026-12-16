@@ -393,10 +393,6 @@ export function assertVerifiedDepositEndpoint(url, verifiedPaths = []) {
 export function gogopayConfiguration({ forAdmin = false, record = null, hasSigningKey = false } = {}) {
   const merchantId = record?.merchantId || String(process.env.GOGOPAY_MERCHANT_ID || '').trim()
   const apiBase = record?.apiBase || String(process.env.GOGOPAY_API_BASE || GOGOPAY_API_ORIGIN).trim()
-  const rejectedHost = record?.lastCheckoutHost || ''
-  const explicitlyTrustedHosts = String(process.env.GOGOPAY_CHECKOUT_HOSTS || '')
-    .split(',').map(host => host.trim().toLowerCase()).filter(Boolean)
-  const checkoutHostTrustRequired = record?.lastPayinErrorCode === 'CHECKOUT_HOST_NOT_ALLOWED'
   const prerequisites = {
     merchantConfigured: /^T\d{12,25}$/.test(merchantId),
     apiConfigured: apiBase === GOGOPAY_API_ORIGIN,
@@ -405,26 +401,21 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
     localSignatureTestPassed: Boolean(record?.lastSignatureTestOk),
     connectionTestPassed: Boolean(record?.lastConnectionTestOk),
     protocolVerified: PAYIN_IMPLEMENTATION_READY,
-    cashierHostTrusted: !checkoutHostTrustRequired ||
-      isTrustedGoGoPayCheckoutHost(rejectedHost, explicitlyTrustedHosts),
   }
   const ready = Object.values(prerequisites).every(Boolean)
   const lastCheckoutError = record?.lastPayinErrorCode || ''
   const providerRouteUnavailable = lastCheckoutError === 'NO_AVAILABLE_ROUTE'
-  const checkoutHostUntrusted = lastCheckoutError === 'CHECKOUT_HOST_NOT_ALLOWED'
   const enabled = ready && Boolean(record?.requestedEnabled) && !providerRouteUnavailable && !checkoutHostUntrusted
   return {
     id: GOGOPAY_METHOD_KEY,
     label: 'GoGoPay',
     enabled,
     status: enabled ? 'active' : providerRouteUnavailable ? 'provider_route_unavailable' :
-      checkoutHostUntrusted ? 'checkout_domain_unverified' : ready ? 'ready_for_admin_activation' : 'configuration_incomplete',
+      ready ? 'ready_for_admin_activation' : 'configuration_incomplete',
     reason: enabled
       ? 'Signed GoGoPay collection checkout is enabled. Wallet credit requires an independently verified successful pay-in query.'
       : providerRouteUnavailable
         ? 'GoGoPay returned No available route (errno 13) for a live pay-in. New checkouts are paused until the provider confirms an available collection route.'
-        : checkoutHostUntrusted
-          ? 'GoGoPay returned a cashier domain that must be confirmed before payments can continue. No funds were collected by this attempt.'
         : ready
           ? 'Merchant credentials and local gateway checks are configured. Enable collection from the administrator panel.'
           : 'Configure merchant credentials, test signing and verify provider connectivity before enabling checkout.',
@@ -440,8 +431,6 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
       lastConnectionTestMessage: record?.lastConnectionTestMessage || '',
       lastPayinErrorCode: record?.lastPayinErrorCode || '',
       lastPayinErrorAt: record?.lastPayinErrorAt || null,
-      lastCheckoutHost: record?.lastCheckoutHost || '',
-      lastCheckoutHostAt: record?.lastCheckoutHostAt || null,
       lastSignatureTestAt: record?.lastSignatureTestAt || null,
       lastSignatureTestMessage: record?.lastSignatureTestMessage || '',
       lastLivePayinCallbackAt: record?.lastLivePayinCallbackAt || null,
