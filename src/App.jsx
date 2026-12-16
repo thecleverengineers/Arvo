@@ -644,8 +644,10 @@ function PlanCard({ plan, onOpen, compact = false, index = 0, wallet }) {
   const limit = Math.max(1, Number(plan.purchaseLimit) || 2)
   const used = Math.max(0, Number(wallet?.planUsage?.[plan.id] || 0))
   const reachedLimit = used >= limit
-  const availability = plan.comingSoon ? 'Coming soon' : !plan.termsReady ? 'Unavailable' : reachedLimit ? 'Limit reached' : 'Buy now'
-  return <button type="button" className={`plan-card ${compact ? 'plan-card-compact' : ''} ${plan.comingSoon ? 'is-locked' : ''}`} onClick={() => onOpen(plan)} disabled={Boolean(plan.comingSoon)} aria-label={plan.comingSoon ? `${plan.name}, coming soon and locked` : plan.name}>
+  const availability = plan.comingSoon ? 'Coming soon' : !plan.termsReady ? 'Unavailable' : reachedLimit ? 'Limit reached' : 'Available'
+  const canBuy = !plan.comingSoon && plan.termsReady && !reachedLimit
+  const ctaLabel = plan.comingSoon ? 'Coming soon' : !plan.termsReady ? 'Unavailable' : reachedLimit ? 'Limit reached' : 'Buy Now'
+  return <article className={`plan-card ${compact ? 'plan-card-compact' : ''} ${plan.comingSoon ? 'is-locked' : ''}`}>
     <div className={`plan-art ${tint} ${plan.imageUrl ? 'has-image' : ''}`}>{plan.imageUrl ? <img className="plan-art-image" src={plan.imageUrl} alt="" loading="lazy"/> : isPowerBankPlan(plan) ? <PowerBankArt variant={artworkVariant}/> : <span className="plan-symbol"><Icon name={['sun','spark','shield'][artworkVariant % 3]} size={26}/></span>}<span className="plan-art-label">VOLTGROW · {plan.category || 'PLAN'} · {String(artworkVariant + 1).padStart(2, '0')}</span><span className="plan-orbit orbit-one"/><span className="plan-orbit orbit-two"/>{plan.comingSoon && <span className="plan-lock-overlay" aria-hidden="true"><Icon name="lock" size={20}/></span>}</div>
     <div className="plan-card-body">
       <div className="plan-card-topline"><span className="eyebrow">{plan.category || 'INVESTMENT PLAN'}</span><span className="plan-limit"><span>Limit</span><b>{used}/{limit}</b></span></div>
@@ -657,9 +659,13 @@ function PlanCard({ plan, onOpen, compact = false, index = 0, wallet }) {
         <div className="plan-metric"><span>Duration</span><strong>{plan.termsReady ? durationLabel(plan.durationDays) : '—'}</strong></div>
         <div className="plan-metric"><span>Total profit</span><strong>{plan.termsReady ? formatINR(plan.profitReturnPaise || 0, true) : '—'}</strong></div>
       </div>
-      <div className="plan-card-footer"><span>{plan.comingSoon ? 'Applications open soon' : !plan.termsReady ? 'Not available yet' : reachedLimit ? 'Purchase limit reached' : 'View plan details'}</span><Icon name="chevron" size={15}/></div>
     </div>
-  </button>
+    <div className="plan-card-actions">
+      <button type="button" className="plan-buy-button" disabled={!canBuy} onClick={() => onOpen(plan)} aria-label={canBuy ? `Buy Now: ${plan.name}` : `${plan.name}: ${ctaLabel}`}>
+        <span>{ctaLabel}</span>{canBuy && <Icon name="chevron" size={17}/>}
+      </button>
+    </div>
+  </article>
 }
 
 function HomeAnnouncementPopup({ item, visible }) {
