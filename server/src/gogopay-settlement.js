@@ -48,7 +48,13 @@ export async function getGatewayMerchant({ requireEnabled = false } = {}) {
   // The public view intentionally omits prerequisites. Server-side payment
   // and reconciliation handlers MUST request the internal/admin readiness view.
   const readiness = gogopayConfiguration({ forAdmin: true, record, hasSigningKey: Boolean(record.signingKeyEncrypted) })
-  if (requireEnabled && !readiness.enabled) throw paymentError('GoGoPay is not yet enabled for payment collection.', 503)
+  if (requireEnabled && !readiness.enabled) {
+    const code = record.lastPayinErrorCode === 'CHECKOUT_HOST_NOT_ALLOWED'
+      ? 'CHECKOUT_HOST_NOT_ALLOWED'
+      : record.lastPayinErrorCode === 'NO_AVAILABLE_ROUTE'
+        ? 'NO_AVAILABLE_ROUTE' : 'GATEWAY_UNAVAILABLE'
+    throw Object.assign(new Error(readiness.reason), { status: 503, providerCode: code })
+  }
   const signingSecret = record.signingKeyEncrypted
     ? decryptGatewaySecret(record.signingKeyEncrypted)
     : String(process.env.GOGOPAY_SIGNING_KEY || '')
@@ -160,16 +166,21 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise, fetchI
       status: 'prepared',
       exceptionReason: String(error.providerCode || 'PROVIDER_CHECKOUT_UNCONFIRMED').slice(0, 150),
     } })
-    if (error.providerCode === 'NO_AVAILABLE_ROUTE') {
-      // A known provider routing rejection suspends only NEW payments.
-      // Existing orders remain eligible for independent signed inquiry.
+    if (['NO_AVAILABLE_ROUTE', 'CHECKOUT_HOST_NOT_ALLOWED'].includes(error.providerCode)) {
+      // Provider routing failures and unrecognized cashier domains suspend
+      // NEW payments, but pending orders are still safely reconciled.
+      const diagnostic = {
+        requestedEnabled: false,
+        lastPayinErrorCode: error.providerCode,
+        lastPayinErrorAt: new Date(),
+        ...(error.providerCode === 'CHECKOUT_HOST_NOT_ALLOWED' &&
+            /^[a-z0-9.-]{3,253}$/i.test(error.checkoutHostname || '')
+          ? { lastCheckoutHost: error.checkoutHostname, lastCheckoutHostAt: new Date() }
+          : {}),
+      }
       await GatewayConfiguration.updateOne({
         key: 'gogopay', merchantId: record.merchantId,
-      }, { $set: {
-        requestedEnabled: false,
-        lastPayinErrorCode: 'NO_AVAILABLE_ROUTE',
-        lastPayinErrorAt: new Date(),
-      } })
+      }, { $set: diagnostic })
     }
     throw error
   }
@@ -295,10 +306,16 @@ export async function reconcileGoGoPayOrder(order, { signedQuery = queryGoGoPayP
 export async function reconcilePendingGoGoPayOrders({ limit = GOGOPAY_RECONCILE_BATCH } = {}) {
   const { record } = await getGatewayMerchant({ requireEnabled: false })
   const cutoff = new Date(Date.now() - 30 * 1000)
+  const retryAfter = new Date(Date.now() - 15 * 60 * 1000)
   const due = await GatewayPaymentOrder.find({
-    merchantId: record.merchantId, status: { $in: ['prepared', 'awaiting_confirmation'] },
+    merchantId: record.merchantId,
+    status: { $in: ['prepared', 'awaiting_confirmation'] },
+    // The provider has explicitly refused to create a route for these
+    // orders. Do not hammer the API every minute for nonexistent payments.
+    exceptionReason: { $ne: 'NO_AVAILABLE_ROUTE' },
     updatedAt: { $lte: cutoff },
-  }).sort({ updatedAt: 1 }).limit(Math.min(25, limit)).lean()
+    $or: [{ queriedAt: null }, { queriedAt: { $lte: retryAfter } }],
+  }).sort({ queriedAt: 1, updatedAt: 1 }).limit(Math.min(25, limit)).lean()
   let reconciled = 0
   for (const order of due) {
     try {
