@@ -1339,7 +1339,7 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
         <span className="eyebrow">EXCLUSIVE PAYMENT GATEWAY</span>
         <h2>Deposit with GoGoPay</h2>
         <p>GoGoPay is the only deposit option available in VoltGrow. Manual UPI and payment reference deposits have been removed.</p>
-        <div className="gogopay-single-method"><span className="gogopay-single-icon"><Icon name="wallet" size={21}/></span><div><strong>GoGoPay online payment</strong><small>{gateway?.enabled ? 'Secure hosted checkout' : 'Awaiting merchant verification and activation'}</small></div><span className={'gogopay-status-pill ' + (gateway?.enabled ? 'is-live' : '')}>{gateway?.enabled ? 'Available' : 'Unavailable'}</span></div>
+        <div className="gogopay-single-method"><span className="gogopay-single-icon"><Icon name="wallet" size={21}/></span><div><strong>GoGoPay online payment</strong><small>{gateway?.enabled ? 'Secure hosted checkout' : gateway?.status === 'provider_route_unavailable' ? 'GoGoPay collection route temporarily unavailable' : 'Deposits temporarily unavailable'}</small></div><span className={'gogopay-status-pill ' + (gateway?.enabled ? 'is-live' : '')}>{gateway?.enabled ? 'Available' : 'Unavailable'}</span></div>
         <label className="field-label" htmlFor="gogopay-deposit-amount">Deposit amount (INR)</label>
         <input className="form-input" id="gogopay-deposit-amount" type="number" min="1" step="0.01" placeholder="Enter deposit amount" value={amount} onChange={event => setAmount(event.target.value)} disabled={!gateway?.enabled}/>
         <button className="primary-button full-button" type="button" disabled={!gateway?.enabled || busy || !Number(amount) || Number(amount) <= 0} onClick={async () => {
