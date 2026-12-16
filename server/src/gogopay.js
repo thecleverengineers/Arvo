@@ -134,6 +134,18 @@ export function renderGoGoPayPayinPostForm(fields) {
   return `<!doctype html><html lang="en"><meta charset="UTF-8"><title>Continue to GoGoPay</title><body><form id="gogopay-order" action="${endpoint}" method="post">${inputs}<noscript><button type="submit">Continue to GoGoPay</button></noscript></form><script>document.getElementById('gogopay-order').submit()</script></body></html>`
 }
 
+// GoGoPay owns gogopay.live and its direct subdomains. Any unrelated
+// cashier/payment host must be explicitly confirmed by the provider and
+// configured in GOGOPAY_CHECKOUT_HOSTS. Never trust arbitrary HTTPS redirects.
+export function isTrustedGoGoPayCheckoutHost(hostname, allowedCheckoutHosts = []) {
+  if (typeof hostname !== 'string' || !/^[a-z0-9.-]{3,253}$/i.test(hostname)) return false
+  const host = hostname.toLowerCase()
+  if (host === 'gogopay.live' || host.endsWith('.gogopay.live')) return true
+  return Array.isArray(allowedCheckoutHosts) && allowedCheckoutHosts.some(
+    (allowed) => typeof allowed === 'string' && allowed.toLowerCase() === host
+  )
+}
+
 export function parseGoGoPayPayinOrderResponse(response, { allowedCheckoutHosts = [] } = {}) {
   if (!response || typeof response !== 'object' || Number(response.code) !== 0 ||
       !response.data || typeof response.data !== 'object') {
@@ -148,8 +160,14 @@ export function parseGoGoPayPayinOrderResponse(response, { allowedCheckoutHosts 
   }
   // The eventual adapter must supply provider-approved cashier domains.
   // Never redirect a customer to an arbitrary HTTPS URL from a remote response.
-  if (!Array.isArray(allowedCheckoutHosts) || !allowedCheckoutHosts.includes(parsed.hostname.toLowerCase())) {
-    throw new TypeError('Checkout host is not on the provider-approved allowlist.')
+  if (!isTrustedGoGoPayCheckoutHost(parsed.hostname, allowedCheckoutHosts)) {
+    // Only the safe hostname is retained for an admin to confirm; never store
+    // or expose the provider's full checkout URL or session tokens on error.
+    throw Object.assign(new TypeError('GoGoPay returned a payment page on a domain that is not yet trusted.'), {
+      status: 503,
+      providerCode: 'CHECKOUT_HOST_NOT_ALLOWED',
+      checkoutHostname: parsed.hostname.toLowerCase(),
+    })
   }
   return {
     checkoutUrl: parsed.toString(),
@@ -375,17 +393,22 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
     protocolVerified: PAYIN_IMPLEMENTATION_READY,
   }
   const ready = Object.values(prerequisites).every(Boolean)
-  const enabled = ready && Boolean(record?.requestedEnabled)
-  const providerRouteUnavailable = !enabled && record?.lastPayinErrorCode === 'NO_AVAILABLE_ROUTE'
+  const lastCheckoutError = record?.lastPayinErrorCode || ''
+  const providerRouteUnavailable = lastCheckoutError === 'NO_AVAILABLE_ROUTE'
+  const checkoutHostUntrusted = lastCheckoutError === 'CHECKOUT_HOST_NOT_ALLOWED'
+  const enabled = ready && Boolean(record?.requestedEnabled) && !providerRouteUnavailable && !checkoutHostUntrusted
   return {
     id: GOGOPAY_METHOD_KEY,
     label: 'GoGoPay',
     enabled,
-    status: enabled ? 'active' : providerRouteUnavailable ? 'provider_route_unavailable' : ready ? 'ready_for_admin_activation' : 'configuration_incomplete',
+    status: enabled ? 'active' : providerRouteUnavailable ? 'provider_route_unavailable' :
+      checkoutHostUntrusted ? 'checkout_domain_unverified' : ready ? 'ready_for_admin_activation' : 'configuration_incomplete',
     reason: enabled
       ? 'Signed GoGoPay collection checkout is enabled. Wallet credit requires an independently verified successful pay-in query.'
       : providerRouteUnavailable
         ? 'GoGoPay returned No available route (errno 13) for a live pay-in. New checkouts are paused until the provider confirms an available collection route.'
+        : checkoutHostUntrusted
+          ? 'GoGoPay returned a cashier domain that must be confirmed before payments can continue. No funds were collected by this attempt.'
         : ready
           ? 'Merchant credentials and local gateway checks are configured. Enable collection from the administrator panel.'
           : 'Configure merchant credentials, test signing and verify provider connectivity before enabling checkout.',
@@ -401,6 +424,8 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
       lastConnectionTestMessage: record?.lastConnectionTestMessage || '',
       lastPayinErrorCode: record?.lastPayinErrorCode || '',
       lastPayinErrorAt: record?.lastPayinErrorAt || null,
+      lastCheckoutHost: record?.lastCheckoutHost || '',
+      lastCheckoutHostAt: record?.lastCheckoutHostAt || null,
       lastSignatureTestAt: record?.lastSignatureTestAt || null,
       lastSignatureTestMessage: record?.lastSignatureTestMessage || '',
       lastLivePayinCallbackAt: record?.lastLivePayinCallbackAt || null,
