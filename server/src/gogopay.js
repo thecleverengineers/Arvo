@@ -309,16 +309,19 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
   }
   const ready = Object.values(prerequisites).every(Boolean)
   const enabled = ready && Boolean(record?.requestedEnabled)
+  const providerRouteUnavailable = !enabled && record?.lastPayinErrorCode === 'NO_AVAILABLE_ROUTE'
   return {
     id: GOGOPAY_METHOD_KEY,
     label: 'GoGoPay',
     enabled,
-    status: enabled ? 'active' : ready ? 'ready_for_admin_activation' : 'configuration_incomplete',
+    status: enabled ? 'active' : providerRouteUnavailable ? 'provider_route_unavailable' : ready ? 'ready_for_admin_activation' : 'configuration_incomplete',
     reason: enabled
       ? 'Signed GoGoPay collection checkout is enabled. Wallet credit requires an independently verified successful pay-in query.'
-      : ready
-        ? 'Merchant credentials and local gateway checks are configured. Enable collection from the administrator panel.'
-        : 'Configure merchant credentials, test signing and verify provider connectivity before enabling checkout.',
+      : providerRouteUnavailable
+        ? 'GoGoPay returned No available route (errno 13) for a live pay-in. New checkouts are paused until the provider confirms an available collection route.'
+        : ready
+          ? 'Merchant credentials and local gateway checks are configured. Enable collection from the administrator panel.'
+          : 'Configure merchant credentials, test signing and verify provider connectivity before enabling checkout.',
     ...(forAdmin ? {
       merchantId, apiBase,
       channel: record?.channel || '',
@@ -329,6 +332,8 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
       returnUrl: GOGOPAY_RETURN_URL,
       lastConnectionTestAt: record?.lastConnectionTestAt || null,
       lastConnectionTestMessage: record?.lastConnectionTestMessage || '',
+      lastPayinErrorCode: record?.lastPayinErrorCode || '',
+      lastPayinErrorAt: record?.lastPayinErrorAt || null,
       lastSignatureTestAt: record?.lastSignatureTestAt || null,
       lastSignatureTestMessage: record?.lastSignatureTestMessage || '',
       lastLivePayinCallbackAt: record?.lastLivePayinCallbackAt || null,
