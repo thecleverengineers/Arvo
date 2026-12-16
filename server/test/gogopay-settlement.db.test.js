@@ -35,27 +35,18 @@ if (!uri) {
         signingKeyEncrypted:encryptGatewaySecret(signingKey),
       })
 
-      let createdProviderOrders = 0
-      let lastSignedCheckoutFields = null
-      const fakeProviderFetch = async (url, options) => {
-        assert.equal(url, 'https://v202509.gogopay.live/payin/unifiedorder')
-        assert.equal(options.method, 'POST')
-        assert.match(options.headers['Content-Type'], /application\/x-www-form-urlencoded/)
-        const fields = Object.fromEntries(new URLSearchParams(options.body))
-        assert.equal(verifyGoGoPayFields(fields, signingKey), true)
-        assert.equal(fields.reply_type, 'URL')
-        assert.equal(fields.notify_url, 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook')
-        lastSignedCheckoutFields = fields
-        createdProviderOrders++
-        return {
-          ok:true, status:200, text:async () => JSON.stringify({
-            code:0, message:'success', data:{
-              url:'https://v202509.gogopay.live/checkout/' + fields.out_trade_no,
-              order_number:'S' + fields.out_trade_no,
-              real_fee: fields.total_fee,
-            },
-          }),
-        }
+      // Mirror the original GoGoPay PHP get_form_post without contacting a
+      // real gateway: the API must return a signed form for a fixed origin.
+      const assertSignedCheckout = (checkout, expectedAmount, expectedMobile) => {
+        assert.equal(checkout.actionUrl, 'https://v202509.gogopay.live/payin/unifiedorder')
+        assert.equal(checkout.fields.out_trade_no, checkout.merchantOrderNumber)
+        assert.equal(checkout.fields.total_fee, expectedAmount)
+        assert.equal(checkout.fields.customer_mobile, expectedMobile)
+        assert.equal(checkout.fields.notify_url,
+          'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook')
+        assert.equal(Object.hasOwn(checkout.fields, 'reply_type'), false)
+        assert.equal(Object.hasOwn(checkout, 'checkoutUrl'), false)
+        assert.equal(verifyGoGoPayFields(checkout.fields, signingKey), true)
       }
 
       // Regression: public config intentionally hides prerequisites. The
@@ -66,24 +57,18 @@ if (!uri) {
       assert.equal(signingSecret, signingKey)
       const checkout = await createGoGoPayOrder({
         user:u, requestKey:'ci-checkout-original100', amountPaise:10000,
-        fetchImpl:fakeProviderFetch,
       })
-      assert.equal(checkout.checkoutUrl,
-        'https://v202509.gogopay.live/checkout/' + checkout.merchantOrderNumber)
-      assert.equal(lastSignedCheckoutFields.total_fee,'100.00')
-      assert.equal(lastSignedCheckoutFields.out_trade_no, checkout.merchantOrderNumber)
-      assert.equal(verifyGoGoPayFields(lastSignedCheckoutFields, signingKey),true)
-      assert.equal(createdProviderOrders, 1)
+      assertSignedCheckout(checkout,'100.00','9000000042')
       assert.equal(await GatewayPaymentOrder.countDocuments({
         merchantOrderNumber:checkout.merchantOrderNumber
       }),1)
       const repeat = await createGoGoPayOrder({
         user:u, requestKey:'ci-checkout-original100', amountPaise:10000,
-        fetchImpl: async () => { throw Error('duplicate checkout must not contact provider') },
       })
       assert.equal(repeat.merchantOrderNumber,checkout.merchantOrderNumber)
-      assert.equal(repeat.checkoutUrl,checkout.checkoutUrl)
-      assert.equal(createdProviderOrders, 1)
+      assertSignedCheckout(repeat,'100.00','9000000042')
+      assert.equal(repeat.fields.sign, checkout.fields.sign,
+        'the same order in the same second must reuse its signed merchant order')
       await assert.rejects(() => createGoGoPayOrder({
         user:u, requestKey:'ci-checkout-original100', amountPaise:20000,
       }), /already been used/)
@@ -97,22 +82,16 @@ if (!uri) {
       // sample submits blank optional fields, which MD5 canonicalization omits.
       const phoneOnlyCheckout = await createGoGoPayOrder({
         user:phoneOnlyMember, requestKey:'ci-phone-only-payer', amountPaise:10000,
-        fetchImpl:fakeProviderFetch,
       })
-      assert.equal(lastSignedCheckoutFields.customer_name,'')
-      assert.equal(lastSignedCheckoutFields.customer_email,'')
-      assert.equal(lastSignedCheckoutFields.customer_mobile,'9000000043')
-      assert.equal(verifyGoGoPayFields(lastSignedCheckoutFields,signingKey),true)
-      assert.equal(phoneOnlyCheckout.checkoutUrl,
-        'https://v202509.gogopay.live/checkout/' + phoneOnlyCheckout.merchantOrderNumber)
+      assert.equal(phoneOnlyCheckout.fields.customer_name,'')
+      assert.equal(phoneOnlyCheckout.fields.customer_email,'')
+      assertSignedCheckout(phoneOnlyCheckout,'100.00','9000000043')
       assert.equal(await Wallet.countDocuments({userId:phoneOnlyMember._id}),0)
       const phoneOnlyRepeat = await createGoGoPayOrder({
         user:phoneOnlyMember, requestKey:'ci-phone-only-payer', amountPaise:10000,
-        fetchImpl: async () => { throw Error('idempotent reuse must not post remotely') },
       })
       assert.equal(phoneOnlyRepeat.merchantOrderNumber,phoneOnlyCheckout.merchantOrderNumber)
-      assert.equal(phoneOnlyRepeat.checkoutUrl,phoneOnlyCheckout.checkoutUrl)
-      assert.equal(createdProviderOrders, 2)
+      assertSignedCheckout(phoneOnlyRepeat,'100.00','9000000043')
       // Real payment lifecycle regression: provider-issued checkout order,
       // independently MD5-signed payin_success query, atomic wallet credit,
       // and a repeated success that cannot add another credit.
