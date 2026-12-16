@@ -159,6 +159,73 @@ export function parseGoGoPayPayinOrderResponse(response, { allowedCheckoutHosts 
   }
 }
 
+// The browser must never be sent to the raw /payin/unifiedorder endpoint.
+// Create a hosted checkout through the backend, validate the provider reply,
+// then return only an allowlisted HTTPS cashier URL to the browser.
+// reply_type=URL is supported by the pay-in request implementation and differs
+// from the PHP snippet's form-post mode.
+export async function requestGoGoPayCheckout({
+  fields, expectedAmountPaise, allowedCheckoutHosts = [new URL(GOGOPAY_API_ORIGIN).hostname],
+  fetchImpl = fetch,
+}) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields) ||
+      fields.reply_type !== 'URL' ||
+      typeof fields.sign !== 'string' || !/^[a-f0-9]{32}$/i.test(fields.sign) ||
+      typeof fields.out_trade_no !== 'string' ||
+      !Number.isSafeInteger(expectedAmountPaise) || expectedAmountPaise < 100) {
+    throw new TypeError('Invalid signed checkout creation request.')
+  }
+  const endpoint = assertVerifiedDepositEndpoint(GOGOPAY_API_ORIGIN + GOGOPAY_PAYIN_CREATE_PATH,
+    [GOGOPAY_PAYIN_CREATE_PATH])
+  let response
+  try {
+    response = await fetchImpl(endpoint, {
+      method: 'POST', redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams(fields).toString(),
+      signal: AbortSignal.timeout(15000),
+    })
+  } catch {
+    throw Object.assign(new Error('GoGoPay checkout could not be reached. No payment has been confirmed.'), {
+      status: 503, providerCode: 'PROVIDER_CONNECTION_ERROR',
+    })
+  }
+  const raw = await response.text()
+  if (raw.length > 24000) throw Object.assign(new Error('Unexpected provider checkout response.'), { status: 502 })
+  let payload
+  try { payload = JSON.parse(raw) } catch {
+    throw Object.assign(new Error('GoGoPay did not return a checkout URL. Please contact gateway support.'), {
+      status: 502, providerCode: 'CHECKOUT_RESPONSE_NOT_JSON',
+    })
+  }
+  if (Number(payload.code) !== 0) {
+    const routeUnavailable = Number(payload.errno) === 13 ||
+      /no available route/i.test(String(payload.message || ''))
+    const message = routeUnavailable
+      ? 'GoGoPay has no available collection route for this merchant/payment. Deposits are paused until the provider enables a usable pay-in channel.'
+      : 'GoGoPay rejected payment creation. Please contact gateway support before retrying.'
+    throw Object.assign(new Error(message), {
+      status: 503, providerCode: routeUnavailable ? 'NO_AVAILABLE_ROUTE' : 'PROVIDER_ORDER_REJECTED',
+    })
+  }
+  if (!response.ok) throw Object.assign(new Error('GoGoPay checkout is temporarily unavailable.'), {
+    status: 503, providerCode: 'PROVIDER_HTTP_ERROR',
+  })
+  const checkout = parseGoGoPayPayinOrderResponse(payload, { allowedCheckoutHosts })
+  if (checkout.providerAmount) {
+    if (!/^(?:0|[1-9]\d{0,8})\.\d{2}$/.test(checkout.providerAmount) ||
+        Number(checkout.providerAmount.replace('.', '')) !== expectedAmountPaise) {
+      throw Object.assign(new Error('GoGoPay reported a different checkout amount.'), {
+        status: 502, providerCode: 'CHECKOUT_AMOUNT_MISMATCH',
+      })
+    }
+  }
+  return checkout
+}
+
 // Known from user's pay-in order creation screenshot. This is reference data,
 // not authorization to create real orders; the complete success and query
 // response schemas and pay-in callback statuses still require verification.
