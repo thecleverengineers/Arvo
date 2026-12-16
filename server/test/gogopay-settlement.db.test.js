@@ -276,6 +276,32 @@ if (!uri) {
       assert.equal(invalidated.lastLiveSettlementOrderId, null)
       assert.equal(invalidated.lastLivePayinCallbackAt, null)
       assert.equal((await Wallet.findOne({userId:u._id})).availablePaise, 24800)
+
+      // Real provider routing rejection must pause new checkout while leaving
+      // already-credited balances and the disputed local order untouched.
+      await GatewayConfiguration.updateOne({ _id:gateway._id },
+        { $set: { requestedEnabled:true, lastPayinErrorCode:'' } })
+      await assert.rejects(() => createGoGoPayOrder({
+        user:phoneOnlyMember, requestKey:'ci-no-route-refusal-42',
+        amountPaise:10000,
+        fetchImpl:async () => ({
+          ok:true, status:200, text:async () =>
+            JSON.stringify({code:1,message:'No available route',data:[],errno:13}),
+        }),
+      }), error => error.providerCode === 'NO_AVAILABLE_ROUTE' && error.status === 503)
+      const paused = await GatewayConfiguration.findById(gateway._id)
+      assert.equal(paused.requestedEnabled,false)
+      assert.equal(paused.lastPayinErrorCode,'NO_AVAILABLE_ROUTE')
+      assert.ok(paused.lastPayinErrorAt)
+      const declined = await GatewayPaymentOrder.findOne({
+        userId:phoneOnlyMember._id, requestKey:'ci-no-route-refusal-42',
+      })
+      assert.equal(declined.status,'prepared')
+      assert.equal(declined.exceptionReason,'NO_AVAILABLE_ROUTE')
+      assert.equal((await Wallet.findOne({ userId: phoneOnlyMember._id })).availablePaise,10000)
+      assert.equal(await LedgerEntry.countDocuments({
+        userId:phoneOnlyMember._id, kind:'deposit',
+      }),1)
     } finally {
       await mongoose.disconnect()
     }
