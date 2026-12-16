@@ -232,7 +232,17 @@ export async function requestGoGoPayCheckout({
   if (!response.ok) throw Object.assign(new Error('GoGoPay checkout is temporarily unavailable.'), {
     status: 503, providerCode: 'PROVIDER_HTTP_ERROR',
   })
-  const checkout = parseGoGoPayPayinOrderResponse(payload, { allowedCheckoutHosts })
+  let checkout
+  try {
+    checkout = parseGoGoPayPayinOrderResponse(payload, { allowedCheckoutHosts })
+  } catch (error) {
+    if (error?.providerCode) throw error
+    // Do not turn a malformed provider response into an opaque internal 500.
+    // Never include an untrusted URL, merchant secret, or provider payload.
+    throw Object.assign(new Error('GoGoPay sent an invalid checkout link. No payment has been confirmed. Please contact support.'), {
+      status: 503, providerCode: 'CHECKOUT_RESPONSE_INVALID',
+    })
+  }
   if (checkout.providerAmount) {
     if (!/^(?:0|[1-9]\d{0,8})\.\d{2}$/.test(checkout.providerAmount) ||
         Number(checkout.providerAmount.replace('.', '')) !== expectedAmountPaise) {
