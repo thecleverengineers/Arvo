@@ -1380,7 +1380,7 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
         <span className="eyebrow">EXCLUSIVE PAYMENT GATEWAY</span>
         <h2>Deposit with GoGoPay</h2>
         <p>GoGoPay is the only deposit option available in VoltGrow. Manual UPI and payment reference deposits have been removed.</p>
-        <div className="gogopay-single-method"><span className="gogopay-single-icon"><Icon name="wallet" size={21}/></span><div><strong>GoGoPay online payment</strong><small>{gatewayChecking ? 'Checking live provider availability…' : depositReady ? 'Secure hosted checkout' : activeGateway?.status === 'provider_route_unavailable' ? 'Provider collection route unavailable' : activeGateway?.status === 'checkout_domain_unverified' ? 'Provider payment domain needs verification' : 'Deposits temporarily unavailable'}</small></div><span className={'gogopay-status-pill ' + (depositReady ? 'is-live' : '')}>{gatewayChecking ? 'Checking' : depositReady ? 'Available' : 'Unavailable'}</span></div>
+        <div className="gogopay-single-method"><span className="gogopay-single-icon"><Icon name="wallet" size={21}/></span><div><strong>GoGoPay online payment</strong><small>{gatewayChecking ? 'Checking live provider availability…' : depositReady ? 'Secure hosted checkout' : activeGateway?.status === 'provider_route_unavailable' ? 'Provider collection route unavailable' : 'Deposits temporarily unavailable'}</small></div><span className={'gogopay-status-pill ' + (depositReady ? 'is-live' : '')}>{gatewayChecking ? 'Checking' : depositReady ? 'Available' : 'Unavailable'}</span></div>
         <label className="field-label" htmlFor="gogopay-deposit-amount">Deposit amount (INR)</label>
         <input className="form-input" id="gogopay-deposit-amount" type="number" min="1" step="0.01" placeholder="Enter deposit amount" value={amount} onChange={event => setAmount(event.target.value)} disabled={!depositReady}/>
         <button className="primary-button full-button" type="button" disabled={!depositReady || busy || !Number(amount) || Number(amount) <= 0} onClick={async () => {
@@ -1398,20 +1398,40 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
               body: { amount },
               headers: { 'Idempotency-Key': requestKey },
             })
-            // The backend creates the provider order, checks its response,
-            // and returns only an allowlisted HTTPS hosted cashier URL. The
-            // customer must never land on the raw GoGoPay JSON API endpoint.
-            if (typeof response?.checkoutUrl !== 'string' ||
-                typeof response?.merchantOrderNumber !== 'string') {
-              throw new Error('GoGoPay did not return a valid checkout page.')
+            // Match the merchant-provided PHP get_form_post(): submit the
+            // signed fields directly to the fixed GoGoPay API via a native
+            // browser HTML form. Never accept an arbitrary redirect URL.
+            if (response?.actionUrl !== 'https://v202509.gogopay.live/payin/unifiedorder' ||
+                !response?.fields || typeof response.fields !== 'object' ||
+                Array.isArray(response.fields)) {
+              throw new Error('GoGoPay did not return the expected signed payment form.')
             }
-            const checkout = new URL(response.checkoutUrl)
-            if (checkout.protocol !== 'https:' || !checkout.hostname ||
-                checkout.username || checkout.password ||
-                checkout.pathname === '/payin/unifiedorder') {
-              throw new Error('GoGoPay returned an invalid hosted checkout URL.')
+            const required = ['merchantid','out_trade_no','total_fee','notify_url',
+              'timestamp','customer_name','customer_mobile','customer_email','sign']
+            const fields = response.fields
+            const keys = Object.keys(fields)
+            if (required.some(key => !keys.includes(key) || typeof fields[key] !== 'string') ||
+                keys.some(key => !required.includes(key)) ||
+                !/^[a-f0-9]{32}$/i.test(fields.sign) ||
+                fields.notify_url !== 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook' ||
+                fields.out_trade_no !== response.merchantOrderNumber ||
+                fields.total_fee !== Number(amount).toFixed(2)) {
+              throw new Error('GoGoPay payment form validation failed. No payment was started.')
             }
-            window.location.assign(checkout.toString())
+            const form = document.createElement('form')
+            form.method = 'POST'
+            form.action = response.actionUrl
+            form.acceptCharset = 'UTF-8'
+            form.style.display = 'none'
+            for (const [key, value] of Object.entries(fields)) {
+              const input = document.createElement('input')
+              input.type = 'hidden'
+              input.name = key
+              input.value = value
+              form.appendChild(input)
+            }
+            document.body.appendChild(form)
+            form.submit()
           } catch (err) {
             setError(err.message || 'Payment could not be started. No payment has been confirmed.')
             // Read the updated state after a provider checkout error, so the
@@ -1637,7 +1657,6 @@ function GoGoPayAdminPanel({ initial, notify }) {
     ['Local MD5 signing test', gateway?.prerequisites?.localSignatureTestPassed],
     ['Provider connection', gateway?.prerequisites?.connectionTestPassed],
     ['Signed pay-in integration', gateway?.prerequisites?.protocolVerified],
-    ['Cashier domain trust', gateway?.prerequisites?.cashierHostTrusted],
   ]
   const readyToActivate = checks.every(([, ok]) => ok)
   return <div className="gogopay-console">
@@ -1695,7 +1714,6 @@ function GoGoPayAdminPanel({ initial, notify }) {
         <p className="gogopay-activation-warning">GoGoPay does not require an approval reference in its supplied PHP protocol. Activating checkout allows actual deposits; funds are credited <strong>only</strong> after independent signed <strong>/payin/query</strong> verification of the exact local order and amount. Duplicate credits are blocked. <strong>/payout/*</strong> is never used for deposits. An always-on backend and scheduler are recommended for reliable payment notification processing.</p>
         {gateway?.lastConnectionTestAt && <p className="gogopay-last-test">Provider host check: {new Date(gateway.lastConnectionTestAt).toLocaleString('en-IN')} · {gateway.lastConnectionTestMessage}</p>}
         {gateway?.lastSignatureTestAt && <p className="gogopay-last-test">Offline signing self-test: {new Date(gateway.lastSignatureTestAt).toLocaleString('en-IN')} · {gateway.lastSignatureTestMessage}</p>}
-        {gateway?.lastCheckoutHost && <p className="gogopay-last-test" role="status">Last rejected GoGoPay cashier hostname: <strong>{gateway.lastCheckoutHost}</strong> · {gateway?.lastCheckoutHostAt ? new Date(gateway.lastCheckoutHostAt).toLocaleString('en-IN') : 'Unknown time'}. This hostname is diagnostic only: confirm the domain belongs to the provider before adding it to the backend GOGOPAY_CHECKOUT_HOSTS allowlist.</p>}
         {gateway?.lastLiveSettlementAt && <p className="gogopay-last-test">Real settlement verified: {new Date(gateway.lastLiveSettlementAt).toLocaleString('en-IN')} · signed collection callback {gateway?.lastLivePayinCallbackAt ? 'received' : 'still pending'}.</p>}
         <div className="gogopay-query-diagnostic">
           <span className="eyebrow">SIGNED PAY-IN STATUS CHECK</span>
