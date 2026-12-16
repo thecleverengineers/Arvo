@@ -257,28 +257,23 @@ if (!uri) {
       assert.equal(invalidated.lastLivePayinCallbackAt, null)
       assert.equal((await Wallet.findOne({userId:u._id})).availablePaise, 24800)
 
-      // Real provider routing rejection must pause new checkout while leaving
-      // already-credited balances and the disputed local order untouched.
+      // PHP FORM mode creates local order + signed data without placing a
+      // server-side pay-in request. A failure cannot be invented from a
+      // provider response that the Node server never receives.
       await GatewayConfiguration.updateOne({ _id:gateway._id },
         { $set: { requestedEnabled:true, lastPayinErrorCode:'' } })
-      await assert.rejects(() => createGoGoPayOrder({
-        user:phoneOnlyMember, requestKey:'ci-no-route-refusal-42',
+      const direct = await createGoGoPayOrder({
+        user:phoneOnlyMember, requestKey:'ci-direct-form-only-42',
         amountPaise:10000,
-        fetchImpl:async () => ({
-          ok:true, status:200, text:async () =>
-            JSON.stringify({code:1,message:'No available route',data:[],errno:13}),
-        }),
-      }), error => error.providerCode === 'NO_AVAILABLE_ROUTE' && error.status === 503)
-      const paused = await GatewayConfiguration.findById(gateway._id)
-      assert.equal(paused.requestedEnabled,false)
-      assert.equal(paused.lastPayinErrorCode,'NO_AVAILABLE_ROUTE')
-      assert.ok(paused.lastPayinErrorAt)
-      const declined = await GatewayPaymentOrder.findOne({
-        userId:phoneOnlyMember._id, requestKey:'ci-no-route-refusal-42',
+        fetchImpl:async () => { throw new Error('must not make server-side checkout request') },
       })
-      assert.equal(declined.status,'prepared')
-      assert.equal(declined.exceptionReason,'NO_AVAILABLE_ROUTE')
-      assert.equal((await Wallet.findOne({ userId: phoneOnlyMember._id })).availablePaise,10000)
+      assertSignedCheckout(direct,'100.00','9000000043')
+      const directOrder = await GatewayPaymentOrder.findOne({
+        userId:phoneOnlyMember._id, requestKey:'ci-direct-form-only-42',
+      })
+      assert.equal(directOrder.status,'awaiting_confirmation')
+      assert.equal(directOrder.providerOrderNumber,'')
+      assert.equal((await Wallet.findOne({userId:phoneOnlyMember._id})).availablePaise,10000)
       assert.equal(await LedgerEntry.countDocuments({
         userId:phoneOnlyMember._id, kind:'deposit',
       }),1)
