@@ -6,6 +6,7 @@ import {
   PROVIDER_PROTOCOL_VERIFIED, assertVerifiedDepositEndpoint,
   canonicalGoGoPayFields, signGoGoPayFields, verifyGoGoPayFields, GOGOPAY_PAYIN_CREATE_PATH,
   prepareGoGoPayPayinOrder, parseGoGoPayPayinOrderResponse, renderGoGoPayPayinPostForm,
+  requestGoGoPayCheckout,
   GOGOPAY_PAYIN_QUERY_PATH, GOGOPAY_PAYIN_STATUSES, prepareGoGoPayPayinQuery,
   interpretGoGoPayPayinQueryResponse, queryGoGoPayPayinOrder,
 } from '../src/gogopay.js'
@@ -204,6 +205,70 @@ test('GoGoPay PHP sample supports blank optional name/email without requiring ex
     amountPaise:10000, customerMobile:'',
     timestamp:'1765690000', signingSecret:'test-secret',
   }), /Invalid customer mobile/)
+})
+
+test('server creates a GoGoPay hosted checkout and avoids sending browser to raw order API', async () => {
+  const fields = prepareGoGoPayPayinOrder({
+    merchantId:'T814321724353187', merchantOrderNumber:'VGTESTCHECKOUT1',
+    amountPaise:10000, customerName:'', customerEmail:'',
+    customerMobile:'9999999999', timestamp:'1765690000',
+    signingSecret:'unit-test-key', replyType:'URL',
+  })
+  let requests = 0
+  const checkout = await requestGoGoPayCheckout({
+    fields, expectedAmountPaise:10000,
+    fetchImpl:async (endpoint, options) => {
+      requests++
+      assert.equal(endpoint, 'https://v202509.gogopay.live/payin/unifiedorder')
+      assert.equal(options.method, 'POST')
+      assert.equal(options.redirect, 'manual')
+      assert.equal(new URLSearchParams(options.body).get('reply_type'), 'URL')
+      assert.equal(new URLSearchParams(options.body).get('customer_email'), '')
+      return {ok:true, text:async () => JSON.stringify({
+        code:0, data:{
+          url:'https://v202509.gogopay.live/checkout/abc123',
+          order_number:'S12345', real_fee:'100.00',
+        },
+      })}
+    },
+  })
+  assert.equal(requests,1)
+  assert.equal(checkout.checkoutUrl,'https://v202509.gogopay.live/checkout/abc123')
+  assert.equal(checkout.providerOrderNumber,'S12345')
+  assert.equal(Object.hasOwn(checkout,'paid'), false)
+  assert.equal(Object.hasOwn(checkout,'canCreditWallet'), false)
+})
+
+test('GoGoPay No available route errno 13 is a classified error, never a payment success', async () => {
+  const fields=prepareGoGoPayPayinOrder({
+    merchantId:'T814321724353187', merchantOrderNumber:'VGTESTROUTE123',
+    amountPaise:10000, customerName:'', customerEmail:'',
+    customerMobile:'9999999999', timestamp:'1765690000',
+    signingSecret:'unit-test-key', replyType:'URL',
+  })
+  await assert.rejects(() => requestGoGoPayCheckout({
+    fields, expectedAmountPaise:10000,
+    fetchImpl:async () => ({ok:true,text:async()=>JSON.stringify({
+      code:1,message:'No available route',data:[],errno:13,
+    })}),
+  }), error => error.status === 503 && error.providerCode === 'NO_AVAILABLE_ROUTE' &&
+    /no available collection route/i.test(error.message))
+  await assert.rejects(() => requestGoGoPayCheckout({
+    fields, expectedAmountPaise:10000,
+    fetchImpl:async () => ({ok:true,text:async()=>JSON.stringify({
+      code:0,data:{url:'https://untrusted.cashier.example/pay',order_number:'S100',real_fee:'100.00'},
+    })}),
+  }),/allowlist/)
+  await assert.rejects(() => requestGoGoPayCheckout({
+    fields, expectedAmountPaise:10000,
+    fetchImpl:async () => ({ok:true,text:async()=>JSON.stringify({
+      code:0,data:{url:'https://v202509.gogopay.live/pay',order_number:'S100',real_fee:'101.00'},
+    })}),
+  }), /different checkout amount/)
+  await assert.rejects(() => requestGoGoPayCheckout({
+    fields, expectedAmountPaise:10000,
+    fetchImpl:async () => ({ok:true,text:async()=>'<html>Not a JSON response</html>'}),
+  }),/did not return a checkout URL/)
 })
 
 test('provider order response parser accepts HTTPS checkout but does not conflate an order with payment success', () => {
