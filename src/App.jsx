@@ -1637,6 +1637,7 @@ function GoGoPayAdminPanel({ initial, notify }) {
     ['Local MD5 signing test', gateway?.prerequisites?.localSignatureTestPassed],
     ['Provider connection', gateway?.prerequisites?.connectionTestPassed],
     ['Signed pay-in integration', gateway?.prerequisites?.protocolVerified],
+    ['Cashier domain trust', gateway?.prerequisites?.cashierHostTrusted],
   ]
   const readyToActivate = checks.every(([, ok]) => ok)
   return <div className="gogopay-console">
