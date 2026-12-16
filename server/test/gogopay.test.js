@@ -57,6 +57,26 @@ test('direct GoGoPay activation requires merchant readiness and admin switch, NO
   assert.equal(gogopayConfiguration({record:{...configured,apiBase:'https://example.com'},hasSigningKey:true}).enabled,false)
 })
 
+test('a provider No available route incident pauses public pay-in but retains configured credentials', () => {
+  process.env.GOGOPAY_CONFIG_ENCRYPTION_KEY = '39'.repeat(32)
+  const record = {
+    merchantId: 'T814321724353187', apiBase: 'https://v202509.gogopay.live',
+    requestedEnabled:false, lastSignatureTestOk:true, lastConnectionTestOk:true,
+    lastPayinErrorCode:'NO_AVAILABLE_ROUTE',
+    lastPayinErrorAt:new Date('2026-12-16T12:45:00.000Z'),
+  }
+  const state = gogopayConfiguration({ record, hasSigningKey:true, forAdmin:true })
+  assert.equal(state.enabled, false)
+  assert.equal(state.status,'provider_route_unavailable')
+  assert.match(state.reason,/No available route/)
+  assert.equal(state.readyToActivate,true)
+  assert.equal(state.lastPayinErrorCode,'NO_AVAILABLE_ROUTE')
+  const publicState = gogopayConfiguration({ record, hasSigningKey:true })
+  assert.equal(publicState.enabled,false)
+  assert.match(publicState.reason,/errno 13/)
+  assert.equal(Object.hasOwn(publicState,'merchantId'),false)
+})
+
 test('merchant credentials encrypt with authenticated AES-GCM and do not leak', () => {
   const key = '39'.repeat(32)
   process.env.GOGOPAY_CONFIG_ENCRYPTION_KEY = key
