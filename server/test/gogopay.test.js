@@ -6,7 +6,7 @@ import {
   PROVIDER_PROTOCOL_VERIFIED, assertVerifiedDepositEndpoint,
   canonicalGoGoPayFields, signGoGoPayFields, verifyGoGoPayFields, GOGOPAY_PAYIN_CREATE_PATH,
   prepareGoGoPayPayinOrder, parseGoGoPayPayinOrderResponse, renderGoGoPayPayinPostForm,
-  requestGoGoPayCheckout,
+  requestGoGoPayCheckout, isTrustedGoGoPayCheckoutHost,
   GOGOPAY_PAYIN_QUERY_PATH, GOGOPAY_PAYIN_STATUSES, prepareGoGoPayPayinQuery,
   interpretGoGoPayPayinQueryResponse, queryGoGoPayPayinOrder,
 } from '../src/gogopay.js'
@@ -52,6 +52,10 @@ test('direct GoGoPay activation requires merchant readiness and admin switch, NO
   assert.equal(ready.status, 'active')
   assert.equal(Object.hasOwn(ready.prerequisites,'providerApproved'), false)
   assert.equal(gogopayConfiguration({record:{...configured,requestedEnabled:false},hasSigningKey:true}).enabled,false)
+  for (const code of ['NO_AVAILABLE_ROUTE', 'CHECKOUT_HOST_NOT_ALLOWED']) {
+    const blocked = gogopayConfiguration({ record:{...configured,lastPayinErrorCode:code},hasSigningKey:true,forAdmin:true })
+    assert.equal(blocked.enabled,false,'provider rejection must disable checkout even if requestedEnabled=true')
+  }
   assert.equal(gogopayConfiguration({record:{...configured,lastSignatureTestOk:false},hasSigningKey:true}).enabled,false)
   assert.equal(gogopayConfiguration({record:{...configured,lastConnectionTestOk:false},hasSigningKey:true}).enabled,false)
   assert.equal(gogopayConfiguration({record:{...configured,merchantId:'T123'},hasSigningKey:true}).enabled,false)
@@ -258,7 +262,8 @@ test('GoGoPay No available route errno 13 is a classified error, never a payment
     fetchImpl:async () => ({ok:true,text:async()=>JSON.stringify({
       code:0,data:{url:'https://untrusted.cashier.example/pay',order_number:'S100',real_fee:'100.00'},
     })}),
-  }),/allowlist/)
+  }), error => error.status === 503 && error.providerCode === 'CHECKOUT_HOST_NOT_ALLOWED' &&
+    error.checkoutHostname === 'untrusted.cashier.example' && !/https:/i.test(error.message))
   await assert.rejects(() => requestGoGoPayCheckout({
     fields, expectedAmountPaise:10000,
     fetchImpl:async () => ({ok:true,text:async()=>JSON.stringify({
@@ -271,12 +276,34 @@ test('GoGoPay No available route errno 13 is a classified error, never a payment
   }),/did not return a checkout URL/)
 })
 
+test('GoGoPay-controlled cashier subdomains are valid but lookalike domains are never trusted', async () => {
+  assert.equal(isTrustedGoGoPayCheckoutHost('gogopay.live'), true)
+  assert.equal(isTrustedGoGoPayCheckoutHost('checkout.gogopay.live'), true)
+  assert.equal(isTrustedGoGoPayCheckoutHost('v202509.gogopay.live'), true)
+  assert.equal(isTrustedGoGoPayCheckoutHost('cashier.goGoPay.Live'), true)
+  for (const host of ['gogopay.live.evil.example','fakegogopay.live','gogopay-live.example','evil.example','', 'gogopay.live.attacker.net']) {
+    assert.equal(isTrustedGoGoPayCheckoutHost(host),false,host)
+  }
+  assert.equal(isTrustedGoGoPayCheckoutHost('cashier.example',['cashier.example']), true)
+  assert.equal(isTrustedGoGoPayCheckoutHost('cashier.example.evil',['cashier.example']), false)
+  const parsed = parseGoGoPayPayinOrderResponse({
+    code:0,data:{url:'https://cashier.gogopay.live/pay?token=private-123',real_fee:'200.00',order_number:'S123'},
+  })
+  assert.equal(parsed.checkoutUrl,'https://cashier.gogopay.live/pay?token=private-123')
+  assert.equal(parsed.providerOrderNumber,'S123')
+  assert.throws(() => parseGoGoPayPayinOrderResponse({
+    code:0,data:{url:'https://gogopay.live.evil.example/pay?token=private-123'},
+  }), error => error.providerCode === 'CHECKOUT_HOST_NOT_ALLOWED' &&
+    error.checkoutHostname === 'gogopay.live.evil.example' &&
+    !error.message.includes('private-123'))
+})
+
 test('provider order response parser accepts HTTPS checkout but does not conflate an order with payment success', () => {
   const reply = parseGoGoPayPayinOrderResponse({
     code:0, message:'success', data:{url:'https://cashier.example/payment/1',real_fee:'100.00',order_number:'provider1'},
   }, {allowedCheckoutHosts:['cashier.example']})
   assert.equal(reply.checkoutUrl,'https://cashier.example/payment/1')
-  assert.throws(()=>parseGoGoPayPayinOrderResponse({code:0,data:{url:'https://evil.example'}}),/allowlist/)
+  assert.throws(()=>parseGoGoPayPayinOrderResponse({code:0,data:{url:'https://evil.example'}}),/not yet trusted/)
   assert.equal(reply.providerAmount,'100.00')
   assert.equal(Object.hasOwn(reply,'paid'), false)
   assert.throws(()=>parseGoGoPayPayinOrderResponse({code:1}),/did not succeed/)
