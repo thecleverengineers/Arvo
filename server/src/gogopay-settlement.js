@@ -81,11 +81,11 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
     throw paymentError('Deposit amount exceeds the configured merchant limits.', 400)
   }
   const mobile = String(user.mobile || '')
-  const storedName = String(user.name || '').trim().replace(/\\s+/g, '')
+  const storedName = String(user.name || '').trim().replace(/\s+/g, '')
   const storedEmail = String(user.email || '').trim().toLowerCase()
   const name = /^[A-Za-z]{2,100}$/.test(storedName) ? storedName : ''
-  const email = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(storedEmail) ? storedEmail : ''
-  if (!/^\\d{10}$/.test(mobile)) {
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(storedEmail) ? storedEmail : ''
+  if (!/^\d{10}$/.test(mobile)) {
     throw paymentError('A valid mobile number is required before depositing.', 400)
   }
 
