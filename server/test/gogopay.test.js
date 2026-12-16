@@ -276,6 +276,35 @@ test('GoGoPay No available route errno 13 is a classified error, never a payment
   }),/did not return a checkout URL/)
 })
 
+test('an unverified external GoGoPay cashier domain blocks activation until explicitly trusted', () => {
+  process.env.GOGOPAY_CONFIG_ENCRYPTION_KEY = '39'.repeat(32)
+  const original = process.env.GOGOPAY_CHECKOUT_HOSTS
+  delete process.env.GOGOPAY_CHECKOUT_HOSTS
+  try {
+    const record = {
+      merchantId:'T814321724353187', apiBase:'https://v202509.gogopay.live',
+      requestedEnabled:true, lastConnectionTestOk:true,lastSignatureTestOk:true,
+      lastPayinErrorCode:'CHECKOUT_HOST_NOT_ALLOWED',lastCheckoutHost:'cashier.provider-example.test',
+    }
+    const unverified = gogopayConfiguration({record,hasSigningKey:true,forAdmin:true})
+    assert.equal(unverified.enabled,false)
+    assert.equal(unverified.readyToActivate,false)
+    assert.equal(unverified.status,'checkout_domain_unverified')
+    assert.equal(unverified.prerequisites.cashierHostTrusted,false)
+    assert.equal(unverified.lastCheckoutHost,'cashier.provider-example.test')
+    assert.equal(gogopayConfiguration({record,hasSigningKey:true}).lastCheckoutHost,undefined,
+      'unverified gateway host is admin-only diagnostic')
+    process.env.GOGOPAY_CHECKOUT_HOSTS='cashier.provider-example.test'
+    const trusted = gogopayConfiguration({record,hasSigningKey:true,forAdmin:true})
+    assert.equal(trusted.prerequisites.cashierHostTrusted,true)
+    assert.equal(trusted.readyToActivate,true)
+    assert.equal(trusted.enabled,false,'a prior checkout incident must still be cleared by the admin')
+  } finally {
+    if(original === undefined) delete process.env.GOGOPAY_CHECKOUT_HOSTS
+    else process.env.GOGOPAY_CHECKOUT_HOSTS=original
+  }
+})
+
 test('GoGoPay-controlled cashier subdomains are valid but lookalike domains are never trusted', async () => {
   assert.equal(isTrustedGoGoPayCheckoutHost('gogopay.live'), true)
   assert.equal(isTrustedGoGoPayCheckoutHost('checkout.gogopay.live'), true)
