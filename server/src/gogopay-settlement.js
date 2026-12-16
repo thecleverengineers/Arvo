@@ -5,7 +5,7 @@ import { queueFirstDepositReferralReward } from './rewards.js'
 import {
   GOGOPAY_CALLBACK_URL, GOGOPAY_API_ORIGIN, GOGOPAY_PAYIN_CREATE_PATH,
   decryptGatewaySecret, gogopayConfiguration, prepareGoGoPayPayinOrder,
-  queryGoGoPayPayinOrder, verifyGoGoPayFields,
+  requestGoGoPayCheckout, queryGoGoPayPayinOrder, verifyGoGoPayFields,
 } from './gogopay.js'
 
 export const GOGOPAY_RECONCILE_BATCH = 15
@@ -59,7 +59,7 @@ export async function getGatewayMerchant({ requireEnabled = false } = {}) {
 
 // Persistent idempotency mapping is created in the SAME transaction as the
 // visible Deposit. No browser response can make an orphaned payment order.
-export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
+export async function createGoGoPayOrder({ user, requestKey, amountPaise, fetchImpl = fetch }) {
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(requestKey)) throw paymentError('A valid idempotency key is required.', 400)
   if (!Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > 1_000_000_000) throw paymentError('Invalid deposit amount.', 400)
   const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
@@ -98,7 +98,23 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
     return order
   })
   if (!['prepared', 'awaiting_confirmation'].includes(payment.status)) {
-    throw paymentError('That payment order can no longer be submitted. Please view its status.', 409)
+    throw paymentError('That payment order cannot be submitted again. Check your wallet payment history.', 409)
+  }
+  // The server (not the customer's browser) calls the provider and inspects
+  // its response. Never redirect users to a raw GoGoPay JSON error.
+  const existing = await GatewayPaymentOrder.findById(payment._id)
+    .select('+checkoutUrl').lean()
+  if (existing?.checkoutUrl) {
+    return { merchantOrderNumber: payment.merchantOrderNumber, checkoutUrl: existing.checkoutUrl }
+  }
+  // Atomic claim blocks concurrent requests with the same Idempotency-Key
+  // from creating multiple remote orders. If the response is ambiguous, the
+  // existing order stays available for signed reconciliation.
+  const claimed = await GatewayPaymentOrder.findOneAndUpdate({
+    _id: payment._id, status: 'prepared',
+  }, { $set: { status: 'awaiting_confirmation', exceptionReason: '' } }, { new: true })
+  if (!claimed) {
+    throw paymentError('GoGoPay order creation is already processing. Check payment status before retrying.', 409)
   }
   const fields = prepareGoGoPayPayinOrder({
     merchantId: payment.merchantId,
@@ -106,12 +122,56 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
     amountPaise: payment.amountPaise, customerName: name,
     customerMobile: mobile, customerEmail: email,
     timestamp: String(Math.floor(Date.now() / 1000)),
-    signingSecret, notifyUrl: GOGOPAY_CALLBACK_URL, replyType: 'FORM',
+    signingSecret, notifyUrl: GOGOPAY_CALLBACK_URL,
+    // Force the provider's URL response mode: never send the API JSON
+    // endpoint directly to a browser as a checkout screen.
+    replyType: 'URL',
   })
-  return {
-    merchantOrderNumber: payment.merchantOrderNumber,
-    actionUrl: GOGOPAY_API_ORIGIN + GOGOPAY_PAYIN_CREATE_PATH,
-    fields,
+  // Any non-GoGoPay cashier host must be explicitly vetted and allowlisted
+  // in the server's trusted configuration before customer navigation.
+  const configuredCashierHosts = String(process.env.GOGOPAY_CHECKOUT_HOSTS || '')
+    .split(',').map(host => host.trim().toLowerCase())
+    .filter(host => /^[a-z0-9.-]{3,253}$/.test(host))
+  const trustedCashierHosts = [...new Set([
+    new URL(GOGOPAY_API_ORIGIN).hostname,
+    ...configuredCashierHosts,
+  ])]
+  try {
+    const checkout = await requestGoGoPayCheckout({
+      fields, expectedAmountPaise: payment.amountPaise,
+      allowedCheckoutHosts: trustedCashierHosts, fetchImpl,
+    })
+    const saved = await GatewayPaymentOrder.findOneAndUpdate({
+      _id: payment._id, status: 'awaiting_confirmation',
+    }, { $set: {
+      checkoutUrl: checkout.checkoutUrl,
+      ...(checkout.providerOrderNumber ? { providerOrderNumber: checkout.providerOrderNumber } : {}),
+      lastProviderStatus: 'payin_ing',
+      exceptionReason: '',
+    } }, { new: true })
+    if (!saved) throw paymentError('The payment order status changed; check Wallet before trying again.', 409)
+    return { merchantOrderNumber: payment.merchantOrderNumber, checkoutUrl: checkout.checkoutUrl }
+  } catch (error) {
+    // An HTTP error is not proof that no payment order exists. Keep the local
+    // deposit for signed inquiry, and never infer success or credit from it.
+    await GatewayPaymentOrder.updateOne({
+      _id: payment._id, status: 'awaiting_confirmation', checkoutUrl: { $in: ['', null] },
+    }, { $set: {
+      status: 'prepared',
+      exceptionReason: String(error.providerCode || 'PROVIDER_CHECKOUT_UNCONFIRMED').slice(0, 150),
+    } })
+    if (error.providerCode === 'NO_AVAILABLE_ROUTE') {
+      // A known provider routing rejection suspends only NEW payments.
+      // Existing orders remain eligible for independent signed inquiry.
+      await GatewayConfiguration.updateOne({
+        key: 'gogopay', merchantId: record.merchantId,
+      }, { $set: {
+        requestedEnabled: false,
+        lastPayinErrorCode: 'NO_AVAILABLE_ROUTE',
+        lastPayinErrorAt: new Date(),
+      } })
+    }
+    throw error
   }
 }
 
