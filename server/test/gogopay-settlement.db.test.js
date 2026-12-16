@@ -64,18 +64,20 @@ if (!uri) {
       const phoneOnlyMember = await User.create({
         mobile: '9000000043', referralCode: 'CIREF0043',
       })
+      // Phone-only users can initiate pay-in with amount alone. The PHP
+      // sample submits blank optional fields, which MD5 canonicalization omits.
       const phoneOnlyCheckout = await createGoGoPayOrder({
         user:phoneOnlyMember, requestKey:'ci-phone-only-payer', amountPaise:10000,
-        customerName:'Another Payer', customerEmail:'payer@example.test',
       })
-      assert.equal(phoneOnlyCheckout.fields.customer_name,'AnotherPayer')
-      assert.equal(phoneOnlyCheckout.fields.customer_email,'payer@example.test')
+      assert.equal(phoneOnlyCheckout.fields.customer_name,'')
+      assert.equal(phoneOnlyCheckout.fields.customer_email,'')
       assert.equal(phoneOnlyCheckout.fields.customer_mobile,'9000000043')
       assert.equal(verifyGoGoPayFields(phoneOnlyCheckout.fields,signingKey),true)
       assert.equal(await Wallet.countDocuments({userId:phoneOnlyMember._id}),0)
-      await assert.rejects(() => createGoGoPayOrder({
-        user:phoneOnlyMember, requestKey:'ci-phone-only-missing', amountPaise:10000,
-      }), /name, a valid email/)
+      const phoneOnlyRepeat = await createGoGoPayOrder({
+        user:phoneOnlyMember, requestKey:'ci-phone-only-payer', amountPaise:10000,
+      })
+      assert.equal(phoneOnlyRepeat.merchantOrderNumber,phoneOnlyCheckout.merchantOrderNumber)
 
       const orderNo = 'VGTESTSETTLE00042'
       const dep = await Deposit.create({
