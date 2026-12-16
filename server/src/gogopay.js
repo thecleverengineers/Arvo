@@ -405,7 +405,7 @@ export function gogopayConfiguration({ forAdmin = false, record = null, hasSigni
   const ready = Object.values(prerequisites).every(Boolean)
   const lastCheckoutError = record?.lastPayinErrorCode || ''
   const providerRouteUnavailable = lastCheckoutError === 'NO_AVAILABLE_ROUTE'
-  const enabled = ready && Boolean(record?.requestedEnabled) && !providerRouteUnavailable && !checkoutHostUntrusted
+  const enabled = ready && Boolean(record?.requestedEnabled) && !providerRouteUnavailable
   return {
     id: GOGOPAY_METHOD_KEY,
     label: 'GoGoPay',
