@@ -93,7 +93,7 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
     const existing = await GatewayPaymentOrder.findOne({ userId: user._id, requestKey }).session(session)
     if (existing) {
       if (existing.amountPaise !== amountPaise) {
-        throw paymentError('That idempotency key is already associated with a different amount.', 409)
+        throw paymentError('That idempotency key has already been used for a different amount.', 409)
       }
       return existing
     }
