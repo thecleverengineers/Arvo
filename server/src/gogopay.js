@@ -71,9 +71,12 @@ export function prepareGoGoPayPayinOrder({
     throw new TypeError('Payment amount must be an integer number of paise within the accepted range.')
   }
   const name = value(customerName).replace(/\s+/g, '')
-  if (!/^[A-Za-z]{2,100}$/.test(name)) throw new TypeError('Provider requires an English-letter customer name.')
+  // GoGoPay's supplied PHP sample sends both optional contact fields as
+  // empty strings. Do not fabricate customer details when the profile lacks
+  // them, and preserve the empty keys in the signed form request.
+  if (name !== '' && !/^[A-Za-z]{2,100}$/.test(name)) throw new TypeError('Invalid customer name.')
   if (!/^\d{10,15}$/.test(value(customerMobile))) throw new TypeError('Invalid customer mobile number.')
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value(customerEmail))) throw new TypeError('Invalid customer email.')
+  if (value(customerEmail) !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value(customerEmail))) throw new TypeError('Invalid customer email.')
   if (!/^\d{10,13}$/.test(value(timestamp))) throw new TypeError('Provider timestamp must be supplied explicitly for this verified request.')
   if (notifyUrl !== GOGOPAY_CALLBACK_URL) throw new TypeError('Callback URL must be the canonical VoltGrow gateway endpoint.')
   if (replyType !== 'URL' && replyType !== 'FORM') throw new TypeError('Unsupported GoGoPay checkout response mode.')
@@ -109,7 +112,10 @@ export function renderGoGoPayPayinPostForm(fields) {
     throw new TypeError('Unexpected field in GoGoPay checkout form.')
   }
   for (const key of required) {
-    if (typeof fields[key] !== 'string' || !fields[key]) {
+    // The original PHP form has blank customer_name and customer_email
+    // elements. Presence is still required; empty values are not signed.
+    if (typeof fields[key] !== 'string' ||
+        (!fields[key] && !['customer_name', 'customer_email'].includes(key))) {
       throw new TypeError(`Required checkout field ${key} is missing.`)
     }
   }
