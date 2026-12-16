@@ -52,10 +52,17 @@ test('direct GoGoPay activation requires merchant readiness and admin switch, NO
   assert.equal(ready.status, 'active')
   assert.equal(Object.hasOwn(ready.prerequisites,'providerApproved'), false)
   assert.equal(gogopayConfiguration({record:{...configured,requestedEnabled:false},hasSigningKey:true}).enabled,false)
-  for (const code of ['NO_AVAILABLE_ROUTE', 'CHECKOUT_HOST_NOT_ALLOWED']) {
-    const blocked = gogopayConfiguration({ record:{...configured,lastPayinErrorCode:code},hasSigningKey:true,forAdmin:true })
-    assert.equal(blocked.enabled,false,'provider rejection must disable checkout even if requestedEnabled=true')
-  }
+  const blocked = gogopayConfiguration({
+    record: {...configured,lastPayinErrorCode:'NO_AVAILABLE_ROUTE'},
+    hasSigningKey:true,forAdmin:true,
+  })
+  assert.equal(blocked.enabled,false,'a provider route rejection temporarily blocks checkout')
+  const priorUrlModeError = gogopayConfiguration({
+    record: {...configured,lastPayinErrorCode:'CHECKOUT_HOST_NOT_ALLOWED'},
+    hasSigningKey:true,forAdmin:true,
+  })
+  assert.equal(priorUrlModeError.enabled,true,
+    'a legacy URL-mode cashier-host rejection must not block direct PHP form checkout')
   assert.equal(gogopayConfiguration({record:{...configured,lastSignatureTestOk:false},hasSigningKey:true}).enabled,false)
   assert.equal(gogopayConfiguration({record:{...configured,lastConnectionTestOk:false},hasSigningKey:true}).enabled,false)
   assert.equal(gogopayConfiguration({record:{...configured,merchantId:'T123'},hasSigningKey:true}).enabled,false)
@@ -276,33 +283,21 @@ test('GoGoPay No available route errno 13 is a classified error, never a payment
   }),/did not return a checkout URL/)
 })
 
-test('an unverified external GoGoPay cashier domain blocks activation until explicitly trusted', () => {
-  process.env.GOGOPAY_CONFIG_ENCRYPTION_KEY = '39'.repeat(32)
-  const original = process.env.GOGOPAY_CHECKOUT_HOSTS
-  delete process.env.GOGOPAY_CHECKOUT_HOSTS
-  try {
-    const record = {
-      merchantId:'T814321724353187', apiBase:'https://v202509.gogopay.live',
-      requestedEnabled:true, lastConnectionTestOk:true,lastSignatureTestOk:true,
-      lastPayinErrorCode:'CHECKOUT_HOST_NOT_ALLOWED',lastCheckoutHost:'cashier.provider-example.test',
-    }
-    const unverified = gogopayConfiguration({record,hasSigningKey:true,forAdmin:true})
-    assert.equal(unverified.enabled,false)
-    assert.equal(unverified.readyToActivate,false)
-    assert.equal(unverified.status,'checkout_domain_unverified')
-    assert.equal(unverified.prerequisites.cashierHostTrusted,false)
-    assert.equal(unverified.lastCheckoutHost,'cashier.provider-example.test')
-    assert.equal(gogopayConfiguration({record,hasSigningKey:true}).lastCheckoutHost,undefined,
-      'unverified gateway host is admin-only diagnostic')
-    process.env.GOGOPAY_CHECKOUT_HOSTS='cashier.provider-example.test'
-    const trusted = gogopayConfiguration({record,hasSigningKey:true,forAdmin:true})
-    assert.equal(trusted.prerequisites.cashierHostTrusted,true)
-    assert.equal(trusted.readyToActivate,true)
-    assert.equal(trusted.enabled,false,'a prior checkout incident must still be cleared by the admin')
-  } finally {
-    if(original === undefined) delete process.env.GOGOPAY_CHECKOUT_HOSTS
-    else process.env.GOGOPAY_CHECKOUT_HOSTS=original
+test('direct HTML form checkout does not require an external cashier-host allowlist', () => {
+  process.env.GOGOPAY_CONFIG_ENCRYPTION_KEY='39'.repeat(32)
+  const merchant = {
+    merchantId:'T814321724353187',
+    apiBase:'https://v202509.gogopay.live',
+    requestedEnabled:true,
+    lastSignatureTestOk:true,
+    lastConnectionTestOk:true,
+    lastPayinErrorCode:'CHECKOUT_HOST_NOT_ALLOWED',
+    lastCheckoutHost:'untrusted.cashier.example',
   }
+  const ready = gogopayConfiguration({record:merchant,hasSigningKey:true,forAdmin:true})
+  assert.equal(ready.enabled,true)
+  assert.equal(ready.readyToActivate,true)
+  assert.equal(Object.hasOwn(ready.prerequisites,'cashierHostTrusted'),false)
 })
 
 test('GoGoPay-controlled cashier subdomains are valid but lookalike domains are never trusted', async () => {
