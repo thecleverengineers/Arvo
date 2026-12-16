@@ -217,3 +217,41 @@ dashboard. Do not issue test payments repeatedly while GoGoPay returns
 reconciliation scheduler for reliable production collection.
 
 GoGoPay payout APIs (`/payout/*`) are not used for customer wallet deposits.
+
+
+## Checkout error handling and domain trust (16 December 2026)
+
+This section supersedes earlier notes about generic checkout failures.
+
+- A real GoGoPay `/payin/unifiedorder` response can return a hosted cashier URL
+  on a different hostname from the API endpoint. At 19:54 IST on 16 December
+  2026, a ₹200 checkout failed in VoltGrow because its returned hostname was
+  not present in the merchant server's cashier-host allowlist.
+- `parseGoGoPayPayinOrderResponse` now accepts HTTPS pages at
+  `gogopay.live` and any subdomain of `gogopay.live`, **not** lookalike
+  hostnames such as `gogopay.live.attacker.example`.
+- Any hostname outside that provider-owned domain is rejected until its exact
+  lowercase hostname is explicitly confirmed by GoGoPay and placed in the
+  server-side `GOGOPAY_CHECKOUT_HOSTS` comma-separated environment variable.
+  Never automatically trust all HTTPS URLs returned by an unsigned gateway
+  order-creation response. Only the rejected HOSTNAME (not URL with tokens) is
+  recorded in `GatewayConfiguration.lastCheckoutHost` and shown to the admin.
+- A rejected hostname returns a classified `CHECKOUT_HOST_NOT_ALLOWED`
+  response and suspends NEW customer collection. Signed queries continue to
+  reconcile any already-created payment order.
+- The customer deposit modal rechecks `/api/payment-gateways/gogopay` on
+  open, focus, and at intervals, and before each new payment. It never shows
+  Available based solely on a cached platform settings response.
+- Provider `NO_AVAILABLE_ROUTE` incidents remain a **distinct** provider
+  routing failure; their reason is shown clearly and checkout stays paused.
+  The periodic reconciler also backs off unconfirmed pending orders for
+  15 minutes and skips definitely rejected no-route orders. Only a
+  server-side signed `payin_success` query can add a wallet credit.
+- No merchant approval reference is required by the merchant-provided
+  GoGoPay PHP protocol. Do not introduce an invented provider onboarding
+  approval gate.
+
+**Deployment policy:** Updating the cashier allowlist does not prove that
+payment has been successfully settled. Confirm the provider's official
+cashier domain and complete a real, authorized end-to-end test before claiming
+live wallet crediting is verified.
