@@ -5,8 +5,8 @@ import {
   User, Deposit, GatewayPaymentOrder, GatewayConfiguration, Wallet, LedgerEntry,
   AuditLog, PlatformSettings,
 } from '../src/models.js'
-import { applyVerifiedGoGoPaySettlement, createGoGoPayOrder, getGatewayMerchant } from '../src/gogopay-settlement.js'
-import { encryptGatewaySecret, verifyGoGoPayFields } from '../src/gogopay.js'
+import { applyVerifiedGoGoPaySettlement, createGoGoPayOrder, getGatewayMerchant, reconcileGoGoPayOrder } from '../src/gogopay-settlement.js'
+import { encryptGatewaySecret, verifyGoGoPayFields, signGoGoPayFields, interpretGoGoPayPayinQueryResponse } from '../src/gogopay.js'
 
 const uri = process.env.TEST_MONGO_URI
 
@@ -113,6 +113,47 @@ if (!uri) {
       assert.equal(phoneOnlyRepeat.merchantOrderNumber,phoneOnlyCheckout.merchantOrderNumber)
       assert.equal(phoneOnlyRepeat.checkoutUrl,phoneOnlyCheckout.checkoutUrl)
       assert.equal(createdProviderOrders, 2)
+      // Real payment lifecycle regression: provider-issued checkout order,
+      // independently MD5-signed payin_success query, atomic wallet credit,
+      // and a repeated success that cannot add another credit.
+      const signedQuery = async ({ merchantId, merchantOrderNumber, expectedAmountPaise, signingSecret }) => {
+        const fields = {
+          status: 'payin_success',
+          merchantid: merchantId,
+          out_trade_no: merchantOrderNumber,
+          order_number: 'S' + merchantOrderNumber,
+          total_fee: (expectedAmountPaise / 100).toFixed(2),
+          poundage: '0.00', account_fee: (expectedAmountPaise / 100).toFixed(2),
+          utr: 'CI-SIGNED-SUCCESS',
+        }
+        const response = {code:0, message:'success', data:{
+          ...fields, sign: signGoGoPayFields(fields, signingSecret),
+        }}
+        return interpretGoGoPayPayinQueryResponse(response, {
+          merchantId, merchantOrderNumber, signingSecret, expectedAmountPaise,
+        })
+      }
+      const phonePayin = await GatewayPaymentOrder.findOne({
+        merchantOrderNumber: phoneOnlyCheckout.merchantOrderNumber,
+      })
+      assert.deepEqual(await reconcileGoGoPayOrder(phonePayin, {signedQuery}),
+        {state:'credited', credited:true})
+      assert.deepEqual(await reconcileGoGoPayOrder(phonePayin, {signedQuery}),
+        {state:'credited', credited:false})
+      const phoneWallet = await Wallet.findOne({userId:phoneOnlyMember._id})
+      assert.equal(phoneWallet.availablePaise, 10000)
+      const phoneDeposit = await Deposit.findById(phonePayin.depositId)
+      assert.equal(phoneDeposit.status, 'accepted')
+      assert.equal(await LedgerEntry.countDocuments({
+        userId:phoneOnlyMember._id, kind:'deposit', referenceId:phoneDeposit._id,
+      }),1)
+      assert.equal((await GatewayPaymentOrder.findById(phonePayin._id)).status,'credited')
+      const corruptedQuery = async (args) => {
+        const report = await signedQuery(args)
+        return {...report, signatureVerified:false}
+      }
+      await assert.rejects(()=>reconcileGoGoPayOrder(phonePayin,{signedQuery:corruptedQuery}),/does not match/)
+      assert.equal((await Wallet.findOne({userId:phoneOnlyMember._id})).availablePaise,10000)
 
       const orderNo = 'VGTESTSETTLE00042'
       const dep = await Deposit.create({
