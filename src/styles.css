@@ -935,3 +935,80 @@ h1, h2, h3 { font-family: 'Manrope', 'DM Sans', sans-serif; }
   .admin-plan-detail-heading { flex-direction:column; }
   .admin-plan-facts-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+
+
+/* Plan catalog: one complete plan per row on every viewport. The purchase
+   CTA is a real accessible button occupying the bottom of each card. */
+.plan-grid,
+.plan-grid.home-plans,
+.plan-grid.all-plans,
+.public-plans-preview .home-plans {
+  grid-template-columns: minmax(0, 1fr);
+}
+.plan-grid .plan-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  cursor: default;
+}
+.plan-grid .plan-card-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.plan-grid .plan-card-metrics {
+  margin-bottom: 17px;
+}
+.plan-card-actions {
+  width: 100%;
+  margin-top: auto;
+  padding: 0 18px 18px;
+}
+.plan-buy-button {
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 16px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: var(--deep);
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background .2s ease, transform .2s ease, box-shadow .2s ease;
+}
+.plan-buy-button:not(:disabled):hover {
+  background: var(--accent-strong);
+  box-shadow: 0 6px 16px rgba(17, 41, 32, .14);
+  transform: translateY(-1px);
+}
+.plan-buy-button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.plan-buy-button:disabled {
+  color: var(--muted);
+  background: var(--card-soft);
+  border-color: var(--border);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+@media (max-width: 640px) {
+  .plan-grid.home-plans,
+  .plan-grid.all-plans,
+  .public-plans-preview .home-plans { gap: 14px; }
+  .plan-grid .plan-card-body { padding: 15px 16px; }
+  .plan-grid .plan-card-body p { min-height: 0; }
+  .plan-grid .plan-title-row h3 { white-space: normal; overflow: visible; text-overflow: clip; font-size: 15px; }
+  .plan-grid.all-plans .plan-card-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-card-actions { padding: 0 16px 16px; }
+  .plan-buy-button { min-height: 49px; font-size: 14px; }
+}
