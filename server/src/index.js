@@ -46,6 +46,11 @@ app.use((error, _req, res, _next) => {
   if (error?.name === 'CastError') return res.status(400).json({ error: 'Invalid record identifier.' })
   const status = Number(error?.status) || 500
   if (status >= 500) console.error('[arvo-api]', error?.message || 'Internal server error')
+  // Display only deliberately classified, sanitized provider errors. Never
+  // surface raw GoGoPay responses, signed parameters or credentials.
+  if (error?.providerCode && /^[A-Z_]{5,48}$/.test(error.providerCode)) {
+    return res.status(status).json({ error: error.message, providerCode: error.providerCode })
+  }
   res.status(status).json({ error: status >= 500 ? 'Something went wrong. Please try again.' : error.message })
 })
 
