@@ -592,7 +592,13 @@ router.patch('/gogopay/activation', asyncRoute(async (req, res) => {
     }
   }
   await GatewayConfiguration.updateOne({ _id: record._id },
-    { $set: { requestedEnabled: result.data.enabled, updatedBy: req.user._id } })
+    { $set: {
+      requestedEnabled: result.data.enabled,
+      updatedBy: req.user._id,
+      // Admin reactivation explicitly resets the previous route-unavailable
+      // incident after the provider confirms the channel is usable again.
+      ...(result.data.enabled ? { lastPayinErrorCode: '', lastPayinErrorAt: null } : {}),
+    } })
   await AuditLog.create({
     actorId: req.user._id, action: result.data.enabled ? 'gateway.activated' : 'gateway.disabled',
     targetType: 'gatewayConfiguration', targetId: record._id,
