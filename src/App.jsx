@@ -1350,35 +1350,20 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
               body: { amount },
               headers: { 'Idempotency-Key': requestKey },
             })
-            // The provider's original PHP integration posts the signed order
-            // as a browser HTML form. Never redirect using a user-supplied URL.
-            if (response?.actionUrl !== 'https://v202509.gogopay.live/payin/unifiedorder' ||
-                !response.fields || typeof response.fields !== 'object') {
-              throw new Error('Provider did not return a verified checkout form.')
+            // The backend creates the provider order, checks its response,
+            // and returns only an allowlisted HTTPS hosted cashier URL. The
+            // customer must never land on the raw GoGoPay JSON API endpoint.
+            if (typeof response?.checkoutUrl !== 'string' ||
+                typeof response?.merchantOrderNumber !== 'string') {
+              throw new Error('GoGoPay did not return a valid checkout page.')
             }
-            const allowed = new Set([
-              'merchantid', 'out_trade_no', 'total_fee', 'notify_url',
-              'timestamp', 'customer_name', 'customer_mobile',
-              'customer_email', 'sign', 'reply_type',
-            ])
-            const keys = Object.keys(response.fields)
-            if (keys.length < 9 || keys.some(key => !allowed.has(key))) {
-              throw new Error('Unexpected checkout form fields.')
+            const checkout = new URL(response.checkoutUrl)
+            if (checkout.protocol !== 'https:' || !checkout.hostname ||
+                checkout.username || checkout.password ||
+                checkout.pathname === '/payin/unifiedorder') {
+              throw new Error('GoGoPay returned an invalid hosted checkout URL.')
             }
-            const form = document.createElement('form')
-            form.action = response.actionUrl
-            form.method = 'POST'
-            form.style.display = 'none'
-            for (const [key, value] of Object.entries(response.fields)) {
-              if (typeof value !== 'string') throw new Error('Invalid checkout form field.')
-              const input = document.createElement('input')
-              input.type = 'hidden'
-              input.name = key
-              input.value = value
-              form.appendChild(input)
-            }
-            document.body.appendChild(form)
-            form.submit()
+            window.location.assign(checkout.toString())
           } catch (err) { setError(err.message) } finally { setBusy(false) }
         }}>{busy ? 'Connecting…' : gateway?.enabled ? 'Continue to GoGoPay' : 'GoGoPay is not active'}</button>
         {error && <p className="form-error" role="alert">{error}</p>}
