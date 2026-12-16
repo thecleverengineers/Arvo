@@ -1382,7 +1382,7 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
           } catch (err) { setError(err.message) } finally { setBusy(false) }
         }}>{busy ? 'Connecting…' : gateway?.enabled ? 'Continue to GoGoPay' : 'GoGoPay is not active'}</button>
         {error && <p className="form-error" role="alert">{error}</p>}
-        {!gateway?.enabled && <p className="gogopay-activation-warning">Payments are temporarily unavailable while the gateway's signed API and callback verification are completed. No funds will be collected or credited here.</p>}
+        {!gateway?.enabled && <p className="gogopay-activation-warning">{gateway?.reason || 'GoGoPay deposits are temporarily unavailable. Existing payment requests will still be checked.'}</p>}
       </div>
     </div>
   }
