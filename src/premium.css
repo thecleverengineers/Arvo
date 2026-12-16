@@ -529,10 +529,10 @@ body { background: #e8e9e8; }
 }
 
 
-/* Two-up mobile plan catalogue with taller product photography */
+/* Single-column mobile plan catalogue with taller product photography */
 .all-plans .plan-art { height: 185px; }
 @media (max-width:640px) {
-  .app-shell[data-view="mobile"] .all-plans { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:14px; }
+  .app-shell[data-view="mobile"] .all-plans { grid-template-columns:minmax(0,1fr); gap:14px; margin-top:14px; }
   .app-shell[data-view="mobile"] .all-plans .plan-art { height:190px; }
   .app-shell[data-view="mobile"] .all-plans .plan-card-body { padding:10px 9px; gap:8px; }
   .app-shell[data-view="mobile"] .all-plans .plan-card-topline { align-items:flex-start; gap:4px; flex-wrap:wrap; }
@@ -561,11 +561,11 @@ body { background: #e8e9e8; }
 .admin-plan-example { grid-column:1 / -1; margin:0; color:var(--muted); font-size:10px; line-height:1.45; }
 
 
-/* Keep the home preview at two plans per row on small screens. */
+/* Keep the home preview at exactly one plan per row on small screens. */
 @media (max-width:640px) {
   .app-shell[data-view="mobile"] .plan-grid.home-plans {
-    grid-template-columns:repeat(2,minmax(0,1fr));
-    gap:10px;
+    grid-template-columns:minmax(0,1fr);
+    gap:14px;
   }
 }
 
@@ -591,4 +591,41 @@ body { background: #e8e9e8; }
   .studio-contact-link { min-height:49px; padding:8px 10px; }
   .studio-contact-link strong { font-size:9px; }
   .studio-contact-link small { font-size:8px; }
+}
+
+/* Final catalog layout invariant: a single plan per row on ALL screen sizes.
+   Stylesheets are loaded styles.css -> premium.css -> voltgrow.css -> gogopay.css;
+   these selectors intentionally override legacy two-up app-shell mobile rules. */
+.app-shell .plan-grid,
+.app-shell .plan-grid.home-plans,
+.app-shell .plan-grid.all-plans,
+.app-shell .public-plans-preview .plan-grid.home-plans {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 640px) {
+  .app-shell[data-view="mobile"] .plan-grid,
+  .app-shell[data-view="mobile"] .plan-grid.home-plans,
+  .app-shell[data-view="mobile"] .plan-grid.all-plans,
+  .app-shell[data-view="mobile"] .public-plans-preview .plan-grid.home-plans {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .app-shell[data-view="mobile"] .home-plans .plan-card-body {
+    padding: 15px 16px;
+    gap: 10px;
+  }
+  .app-shell[data-view="mobile"] .home-plans .plan-card .plan-title-row h3 {
+    font-size: 16px;
+    white-space: normal;
+  }
+  .app-shell[data-view="mobile"] .home-plans .plan-card-body > p {
+    font-size: 11px;
+    line-height: 1.55;
+  }
+  .app-shell[data-view="mobile"] .home-plans .plan-metric span { font-size: 10px; }
+  .app-shell[data-view="mobile"] .home-plans .plan-metric strong { font-size: 13px; }
+  .app-shell[data-view="mobile"] .all-plans .plan-card-body { padding: 15px 16px; }
+  .app-shell[data-view="mobile"] .all-plans .plan-title-row h3 { font-size: 16px; }
+  .app-shell[data-view="mobile"] .all-plans .plan-metric span { font-size: 10px; }
+  .app-shell[data-view="mobile"] .all-plans .plan-metric strong { font-size: 13px; }
 }
