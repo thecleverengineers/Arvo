@@ -211,7 +211,7 @@ if (!uri) {
       await assert.rejects(() => applyVerifiedGoGoPaySettlement(badOrder._id,
         { ...report, merchantOrderNumber: badNo, amountPaise: 12500 }), /does not match/)
       assert.equal((await Wallet.findOne({ userId: u._id })).availablePaise, 12500)
-      assert.equal(await LedgerEntry.countDocuments({ referenceType: 'deposit' }), 1)
+      assert.equal(await LedgerEntry.countDocuments({ referenceType: 'deposit', userId: u._id }), 1)
       assert.equal((await Deposit.findById(badDeposit._id)).status, 'pending')
 
       // Emulate concurrent provider webhook and background reconciler calls.
