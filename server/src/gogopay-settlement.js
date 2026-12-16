@@ -59,20 +59,22 @@ export async function getGatewayMerchant({ requireEnabled = false } = {}) {
 
 // Persistent idempotency mapping is created in the SAME transaction as the
 // visible Deposit. No browser response can make an orphaned payment order.
-export async function createGoGoPayOrder({ user, requestKey, amountPaise, customerName = '', customerEmail = '' }) {
+export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(requestKey)) throw paymentError('A valid idempotency key is required.', 400)
   if (!Number.isSafeInteger(amountPaise) || amountPaise < 100 || amountPaise > 1_000_000_000) throw paymentError('Invalid deposit amount.', 400)
   const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: true })
   if (amountPaise < record.minAmount * 100 || amountPaise > record.maxAmount * 100) throw paymentError('Deposit amount exceeds the configured merchant limits.', 400)
   const mobile = String(user.mobile || '')
-  // VoltGrow registration only requires a phone number, so collect any
-  // missing pay-in payer details at checkout instead of requiring users to
-  // have already completed an unrelated profile or email OTP flow.
-  const name = String(customerName || user.name || '').trim().replace(/\s+/g, '')
-  const email = String(customerEmail || user.email || '').trim().toLowerCase()
-  if (!/^[A-Za-z]{2,100}$/.test(name) || !/^\d{10}$/.test(mobile) ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw paymentError('Enter an English-letter name, a valid email address and a mobile number in your profile before depositing.', 400)
+  // The supplied GoGoPay PHP form includes customer_name/customer_email as
+  // empty strings and excludes empty fields from MD5 signing. Use existing
+  // profile data when present; never require extra name/email entry at deposit.
+  // The provider's actual live acceptance of blank values remains to verify.
+  const storedName = String(user.name || '').trim().replace(/\s+/g, '')
+  const storedEmail = String(user.email || '').trim().toLowerCase()
+  const name = /^[A-Za-z]{2,100}$/.test(storedName) ? storedName : ''
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(storedEmail) ? storedEmail : ''
+  if (!/^\d{10}$/.test(mobile)) {
+    throw paymentError('A valid mobile number is required before depositing.', 400)
   }
   const payment = await withTransaction(async session => {
     const previous = await GatewayPaymentOrder.findOne({ userId: user._id, requestKey }).session(session)
