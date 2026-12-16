@@ -1331,6 +1331,47 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
   const [mpin, setMpin] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Public settings can be stale while a GoGoPay route is suspended by the
+  // backend. A live authenticated check is required before advertising
+  // "Available", and again immediately before initiating a real checkout.
+  const [activeGateway, setActiveGateway] = useState(null)
+  const [gatewayChecking, setGatewayChecking] = useState(type === 'deposit')
+  const gatewayCheckBusy = useRef(false)
+  useEffect(() => {
+    if (type !== 'deposit') return undefined
+    let mounted = true
+    const refresh = async () => {
+      if (gatewayCheckBusy.current) return
+      gatewayCheckBusy.current = true
+      if (mounted) setGatewayChecking(true)
+      try {
+        const result = await api('/payment-gateways/gogopay')
+        if (mounted) setActiveGateway(result.gateway)
+      } catch {
+        // Failed availability checks must never reuse "Available" from a
+        // previous settings response.
+        if (mounted) setActiveGateway({
+          enabled: false,
+          reason: 'Could not verify GoGoPay availability. Please try again.',
+        })
+      } finally {
+        gatewayCheckBusy.current = false
+        if (mounted) setGatewayChecking(false)
+      }
+    }
+    void refresh()
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh()
+    }, 20_000)
+    const onFocus = () => { void refresh() }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      mounted = false
+      window.clearInterval(id)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [type])
+  const depositReady = !gatewayChecking && activeGateway?.enabled === true
 
   if (type === 'deposit') {
     return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
@@ -1339,12 +1380,19 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
         <span className="eyebrow">EXCLUSIVE PAYMENT GATEWAY</span>
         <h2>Deposit with GoGoPay</h2>
         <p>GoGoPay is the only deposit option available in VoltGrow. Manual UPI and payment reference deposits have been removed.</p>
-        <div className="gogopay-single-method"><span className="gogopay-single-icon"><Icon name="wallet" size={21}/></span><div><strong>GoGoPay online payment</strong><small>{gateway?.enabled ? 'Secure hosted checkout' : gateway?.status === 'provider_route_unavailable' ? 'GoGoPay collection route temporarily unavailable' : 'Deposits temporarily unavailable'}</small></div><span className={'gogopay-status-pill ' + (gateway?.enabled ? 'is-live' : '')}>{gateway?.enabled ? 'Available' : 'Unavailable'}</span></div>
+        <div className="gogopay-single-method"><span className="gogopay-single-icon"><Icon name="wallet" size={21}/></span><div><strong>GoGoPay online payment</strong><small>{gatewayChecking ? 'Checking live provider availability…' : depositReady ? 'Secure hosted checkout' : activeGateway?.status === 'provider_route_unavailable' ? 'Provider collection route unavailable' : activeGateway?.status === 'checkout_domain_unverified' ? 'Provider payment domain needs verification' : 'Deposits temporarily unavailable'}</small></div><span className={'gogopay-status-pill ' + (depositReady ? 'is-live' : '')}>{gatewayChecking ? 'Checking' : depositReady ? 'Available' : 'Unavailable'}</span></div>
         <label className="field-label" htmlFor="gogopay-deposit-amount">Deposit amount (INR)</label>
-        <input className="form-input" id="gogopay-deposit-amount" type="number" min="1" step="0.01" placeholder="Enter deposit amount" value={amount} onChange={event => setAmount(event.target.value)} disabled={!gateway?.enabled}/>
-        <button className="primary-button full-button" type="button" disabled={!gateway?.enabled || busy || !Number(amount) || Number(amount) <= 0} onClick={async () => {
+        <input className="form-input" id="gogopay-deposit-amount" type="number" min="1" step="0.01" placeholder="Enter deposit amount" value={amount} onChange={event => setAmount(event.target.value)} disabled={!depositReady}/>
+        <button className="primary-button full-button" type="button" disabled={!depositReady || busy || !Number(amount) || Number(amount) <= 0} onClick={async () => {
           setBusy(true); setError('')
           try {
+            // Verify the current provider state, not the initial screen
+            // snapshot: the server might have paused deposits just now.
+            const live = await api('/payment-gateways/gogopay')
+            setActiveGateway(live.gateway)
+            if (!live.gateway?.enabled) {
+              throw new Error(live.gateway?.reason || 'GoGoPay deposits are currently unavailable.')
+            }
             const response = await api('/payment-gateways/gogopay/checkout', {
               method: 'POST',
               body: { amount },
@@ -1364,10 +1412,23 @@ function WalletActionModal({ type, user, methods, gateway, onClose, onSubmit, no
               throw new Error('GoGoPay returned an invalid hosted checkout URL.')
             }
             window.location.assign(checkout.toString())
-          } catch (err) { setError(err.message) } finally { setBusy(false) }
-        }}>{busy ? 'Connecting…' : gateway?.enabled ? 'Continue to GoGoPay' : 'GoGoPay is not active'}</button>
+          } catch (err) {
+            setError(err.message || 'Payment could not be started. No payment has been confirmed.')
+            // Read the updated state after a provider checkout error, so the
+            // widget never continues to advertise a blocked payment route.
+            try {
+              const updated = await api('/payment-gateways/gogopay')
+              setActiveGateway(updated.gateway)
+            } catch {
+              setActiveGateway({
+                enabled: false,
+                reason: 'GoGoPay availability could not be verified. Contact support.',
+              })
+            }
+          } finally { setBusy(false) }
+        }}>{busy ? 'Connecting…' : gatewayChecking ? 'Checking GoGoPay…' : depositReady ? 'Continue to GoGoPay' : 'GoGoPay unavailable'}</button>
         {error && <p className="form-error" role="alert">{error}</p>}
-        {!gateway?.enabled && <p className="gogopay-activation-warning">{gateway?.reason || 'GoGoPay deposits are temporarily unavailable. Existing payment requests will still be checked.'}</p>}
+        {!depositReady && !gatewayChecking && <p className="gogopay-activation-warning" role="status">{activeGateway?.reason || 'GoGoPay deposits are temporarily unavailable. Existing payment requests will still be checked.'}</p>}
       </div>
     </div>
   }
