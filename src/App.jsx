@@ -604,7 +604,7 @@ function PlanCatalog({ plans, onOpenPlan, wallet }) {
     <div className="plan-category-tabs" role="tablist" aria-label="Plan categories">
       {categories.map((category) => <button type="button" role="tab" aria-selected={selectedCategory === category} className={selectedCategory === category ? 'selected' : ''} key={category} onClick={() => selectCategory(category)}>{category}<span className="plan-category-count">{plans.filter((plan) => plan.category === category).length}</span></button>)}
     </div>
-    {visiblePlans.length ? <div className="plan-grid home-plans">{visiblePlans.map((plan, index) => <PlanCard key={plan.id} plan={plan} index={index} wallet={wallet} onOpen={onOpenPlan}/>)}</div> : <EmptyState title={`No ${selectedCategory} plans yet`} description="Published plans in this category will appear here."/>}
+    {visiblePlans.length ? <div className="plan-grid home-plans" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>{visiblePlans.map((plan, index) => <PlanCard key={plan.id} plan={plan} index={index} wallet={wallet} onOpen={onOpenPlan}/>)}</div> : <EmptyState title={`No ${selectedCategory} plans yet`} description="Published plans in this category will appear here."/>}
     {categoryPlans.length > perPage && <div className="plan-pagination" aria-label={`${selectedCategory} plan pages`}>
       <div className="plan-pagination-controls">
         <button type="button" className="plan-page-arrow previous" onClick={() => setCurrentPage((value) => Math.max(1, value - 1))} disabled={page === 1} aria-label="Previous plan page"><Icon name="chevron" size={15}/></button>
