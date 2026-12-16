@@ -95,6 +95,8 @@ const gatewayPaymentOrderSchema = new Schema({
   currency: { type: String, enum: ['INR'], default: 'INR' },
   status: { type: String, enum: ['prepared', 'awaiting_confirmation', 'credited', 'failed', 'review_required'], default: 'prepared', index: true },
   providerOrderNumber: { type: String, maxlength: 90, default: '' },
+  // Only provider-returned, allowlisted HTTPS cashier URLs are persisted.
+  checkoutUrl: { type: String, maxlength: 2048, select: false, default: '' },
   lastProviderStatus: { type: String, maxlength: 35, default: '' },
   callbackVerifiedAt: { type: Date, default: null },
   queriedAt: { type: Date, default: null },
