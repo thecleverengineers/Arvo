@@ -210,6 +210,10 @@ const gatewayConfigurationSchema = new Schema({
   maxAmount: { type: Number, min: 1, max: 10000000, default: 100000 },
   signingKeyEncrypted: { type: String, select: false, default: '' },
   requestedEnabled: { type: Boolean, default: false },
+  // An observed provider routing outage can pause new collections while
+  // preserving reconciliation for orders that were already initiated.
+  lastPayinErrorCode: { type: String, maxlength: 40, default: '' },
+  lastPayinErrorAt: { type: Date, default: null },
   // These are operational evidence markers, not arbitrary admin toggles.
   providerApprovalReference: { type: String, maxlength: 120, default: '' },
   providerApprovedAt: { type: Date, default: null },
