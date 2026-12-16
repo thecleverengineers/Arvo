@@ -159,7 +159,31 @@ test('pay-in order builder rejects invalid amount, forged callback URL, and non-
   }
   assert.throws(()=> prepareGoGoPayPayinOrder({...base, amountPaise:10.5}), /amount/)
   assert.throws(()=> prepareGoGoPayPayinOrder({...base, notifyUrl:'https://evil.example'}), /Callback URL/)
-  assert.throws(()=> prepareGoGoPayPayinOrder({...base, customerName:'山田太郎'}), /English-letter/)
+  assert.throws(()=> prepareGoGoPayPayinOrder({...base, customerName:'山田太郎'}), /Invalid customer name/)
+})
+
+test('GoGoPay PHP sample supports blank optional name/email without requiring extra customer inputs', () => {
+  const fields = prepareGoGoPayPayinOrder({
+    merchantId:'T814321724353187', merchantOrderNumber:'VOLTPHONE123',
+    amountPaise:10000, customerMobile:'9999999999',
+    timestamp:'1765690000', signingSecret:'test-secret',
+  })
+  assert.equal(fields.customer_name, '')
+  assert.equal(fields.customer_email, '')
+  assert.equal(fields.customer_mobile, '9999999999')
+  assert.equal(fields.total_fee, '100.00')
+  assert.equal(verifyGoGoPayFields(fields,'test-secret'), true)
+  assert.equal(canonicalGoGoPayFields(fields).includes('customer_name='), false)
+  assert.equal(canonicalGoGoPayFields(fields).includes('customer_email='), false)
+  const form = renderGoGoPayPayinPostForm(fields)
+  assert.match(form, /name="customer_name" value=""/)
+  assert.match(form, /name="customer_email" value=""/)
+  assert.match(form, /name="customer_mobile" value="9999999999"/)
+  assert.throws(() => prepareGoGoPayPayinOrder({
+    merchantId:'T814321724353187', merchantOrderNumber:'VOLTPHONE123',
+    amountPaise:10000, customerMobile:'',
+    timestamp:'1765690000', signingSecret:'test-secret',
+  }), /Invalid customer mobile/)
 })
 
 test('provider order response parser accepts HTTPS checkout but does not conflate an order with payment success', () => {
