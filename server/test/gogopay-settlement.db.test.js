@@ -67,8 +67,9 @@ if (!uri) {
       })
       assert.equal(repeat.merchantOrderNumber,checkout.merchantOrderNumber)
       assertSignedCheckout(repeat,'100.00','9000000042')
-      assert.equal(repeat.fields.sign, checkout.fields.sign,
-        'the same order in the same second must reuse its signed merchant order')
+      assert.equal(repeat.fields.out_trade_no, checkout.fields.out_trade_no)
+      assert.equal(verifyGoGoPayFields(repeat.fields,signingKey), true,
+        'retries can use a fresh timestamp but must retain the same merchant order')
       await assert.rejects(() => createGoGoPayOrder({
         user:u, requestKey:'ci-checkout-original100', amountPaise:20000,
       }), /already been used/)
