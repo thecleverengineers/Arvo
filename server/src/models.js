@@ -216,6 +216,10 @@ const gatewayConfigurationSchema = new Schema({
   // preserving reconciliation for orders that were already initiated.
   lastPayinErrorCode: { type: String, maxlength: 40, default: '' },
   lastPayinErrorAt: { type: Date, default: null },
+  // Untrusted payment URL hostname only (never the full URL/checkout token).
+  // Shown solely to administrators so the provider can confirm its cashier.
+  lastCheckoutHost: { type: String, maxlength: 253, default: '' },
+  lastCheckoutHostAt: { type: Date, default: null },
   // These are operational evidence markers, not arbitrary admin toggles.
   providerApprovalReference: { type: String, maxlength: 120, default: '' },
   providerApprovedAt: { type: Date, default: null },
