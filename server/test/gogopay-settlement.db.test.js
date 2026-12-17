@@ -42,6 +42,7 @@ if (!uri) {
         assert.equal(checkout.fields.out_trade_no, checkout.merchantOrderNumber)
         assert.equal(checkout.fields.total_fee, expectedAmount)
         assert.equal(checkout.fields.customer_mobile, expectedMobile)
+        assert.equal(checkout.fields.customer_email, 'customer@voltgrow.pro')
         assert.equal(checkout.fields.notify_url,
           'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook')
         assert.equal(Object.hasOwn(checkout.fields, 'reply_type'), false)
@@ -79,13 +80,13 @@ if (!uri) {
       const phoneOnlyMember = await User.create({
         mobile: '9000000043', referralCode: 'CIREF0043',
       })
-      // Phone-only users can initiate pay-in with amount alone. The PHP
-      // sample submits blank optional fields, which MD5 canonicalization omits.
+      // Phone-only users can initiate pay-in with amount alone; the merchant
+      // contact email is assigned by the server and signed.
       const phoneOnlyCheckout = await createGoGoPayOrder({
         user:phoneOnlyMember, requestKey:'ci-phone-only-payer', amountPaise:10000,
       })
       assert.equal(phoneOnlyCheckout.fields.customer_name,'')
-      assert.equal(phoneOnlyCheckout.fields.customer_email,'')
+      assert.equal(phoneOnlyCheckout.fields.customer_email,'customer@voltgrow.pro')
       assertSignedCheckout(phoneOnlyCheckout,'100.00','9000000043')
       assert.equal(await Wallet.countDocuments({userId:phoneOnlyMember._id}),0)
       const phoneOnlyRepeat = await createGoGoPayOrder({

@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 export const GOGOPAY_METHOD_KEY = 'gogopay'
+export const GOGOPAY_DEFAULT_CUSTOMER_EMAIL = 'customer@voltgrow.pro'
 export const GOGOPAY_API_ORIGIN = 'https://v202509.gogopay.live'
 export const GOGOPAY_CALLBACK_URL = 'https://www.voltgrow.pro/api/payment-gateways/gogopay/webhook'
 export const GOGOPAY_RETURN_URL = 'https://www.voltgrow.pro/?page=wallet'
@@ -61,7 +62,7 @@ export function verifyGoGoPayFields(fields, secret) {
 // funds, create a live order, or imply provider credential verification.
 export function prepareGoGoPayPayinOrder({
   merchantId, merchantOrderNumber, amountPaise, customerName,
-  customerMobile, customerEmail, timestamp, signingSecret,
+  customerMobile, timestamp, signingSecret,
   notifyUrl = GOGOPAY_CALLBACK_URL, replyType = 'FORM',
 }) {
   const value = (input) => String(input || '').trim()
@@ -71,12 +72,10 @@ export function prepareGoGoPayPayinOrder({
     throw new TypeError('Payment amount must be an integer number of paise within the accepted range.')
   }
   const name = value(customerName).replace(/\s+/g, '')
-  // GoGoPay's supplied PHP sample sends both optional contact fields as
-  // empty strings. Do not fabricate customer details when the profile lacks
-  // them, and preserve the empty keys in the signed form request.
+  // The customer name remains optional. Use the merchant-configured contact
+  // email for all checkouts, including phone-only accounts.
   if (name !== '' && !/^[A-Za-z]{2,100}$/.test(name)) throw new TypeError('Invalid customer name.')
   if (!/^\d{10,15}$/.test(value(customerMobile))) throw new TypeError('Invalid customer mobile number.')
-  if (value(customerEmail) !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value(customerEmail))) throw new TypeError('Invalid customer email.')
   if (!/^\d{10,13}$/.test(value(timestamp))) throw new TypeError('Provider timestamp must be supplied explicitly for this verified request.')
   if (notifyUrl !== GOGOPAY_CALLBACK_URL) throw new TypeError('Callback URL must be the canonical VoltGrow gateway endpoint.')
   if (replyType !== 'URL' && replyType !== 'FORM') throw new TypeError('Unsupported GoGoPay checkout response mode.')
@@ -90,7 +89,7 @@ export function prepareGoGoPayPayinOrder({
     timestamp: value(timestamp),
     customer_name: name,
     customer_mobile: value(customerMobile),
-    customer_email: value(customerEmail),
+    customer_email: GOGOPAY_DEFAULT_CUSTOMER_EMAIL,
   }
   return { ...request, sign: signGoGoPayFields(request, signingSecret) }
 }
@@ -112,10 +111,9 @@ export function renderGoGoPayPayinPostForm(fields) {
     throw new TypeError('Unexpected field in GoGoPay checkout form.')
   }
   for (const key of required) {
-    // The original PHP form has blank customer_name and customer_email
-    // elements. Presence is still required; empty values are not signed.
+    // Customer name is optional, but the gateway requires a nonempty email.
     if (typeof fields[key] !== 'string' ||
-        (!fields[key] && !['customer_name', 'customer_email'].includes(key))) {
+        (!fields[key] && key !== 'customer_name')) {
       throw new TypeError(`Required checkout field ${key} is missing.`)
     }
   }

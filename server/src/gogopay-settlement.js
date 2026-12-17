@@ -82,9 +82,7 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
   }
   const mobile = String(user.mobile || '')
   const storedName = String(user.name || '').trim().replace(/\s+/g, '')
-  const storedEmail = String(user.email || '').trim().toLowerCase()
   const name = /^[A-Za-z]{2,100}$/.test(storedName) ? storedName : ''
-  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(storedEmail) ? storedEmail : ''
   if (!/^\d{10}$/.test(mobile)) {
     throw paymentError('A valid mobile number is required before depositing.', 400)
   }
@@ -120,7 +118,6 @@ export async function createGoGoPayOrder({ user, requestKey, amountPaise }) {
     amountPaise: payment.amountPaise,
     customerName: name,
     customerMobile: mobile,
-    customerEmail: email,
     timestamp: String(Math.floor(Date.now() / 1000)),
     signingSecret, notifyUrl: GOGOPAY_CALLBACK_URL,
     replyType: 'FORM',
