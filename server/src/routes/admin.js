@@ -1,12 +1,13 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { AuditLog, ContentItem, Deposit, InvestmentPlan, LedgerEntry, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, GatewayPaymentOrder, RewardClaim, SupportMessage, User, Wallet, Withdrawal } from '../models.js'
+import { AuditLog, ContentItem, Deposit, InvestmentPlan, LedgerEntry, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, GatewayPaymentOrder, GatewayPayoutOrder, RewardClaim, SupportMessage, User, Wallet, Withdrawal } from '../models.js'
 import { asyncRoute, requireAdmin, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { safeUser } from '../security.js'
 import { queueFirstDepositReferralReward, queueReferralRewards, queueWelcomeReward } from '../rewards.js'
 import { gogopayConfiguration, isReservedGatewayMethod, validateGatewayOrigin, encryptGatewaySecret, decryptGatewaySecret, PAYIN_IMPLEMENTATION_READY, signGoGoPayFields, verifyGoGoPayFields, queryGoGoPayPayinOrder } from '../gogopay.js'
 import { reconcileGoGoPayOrder } from '../gogopay-settlement.js'
+import { payoutAvailable, reconcileGoGoPayPayout } from '../gogopay-payout.js'
 
 const router = Router()
 router.use(requireAuth, requireAdmin)
@@ -176,6 +177,11 @@ router.patch('/withdrawals/:id/review', asyncRoute(async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message })
   const withdrawal = await withTransaction(async (session) => {
     const current = await Withdrawal.findById(req.params.id).session(session)
+    if (current && await GatewayPayoutOrder.exists({ withdrawalId:current._id }).session(session)) {
+      const error = new Error('Automated IMPS withdrawals can only be settled by signed GoGoPay status queries. Use the payout reconciliation panel.')
+      error.status = 409
+      throw error
+    }
     if (!current) {
       const error = new Error('Withdrawal not found.')
       error.status = 404
@@ -408,11 +414,12 @@ router.put('/gogopay/config', asyncRoute(async (req, res) => {
   // merchant ID and signing key must remain valid for query/callback validation.
   const currentGateway = await readGateway()
   if (config.signingSecret || (currentGateway && currentGateway.merchantId !== config.merchantId)) {
-    const unsettled = await GatewayPaymentOrder.exists({
-      status: { $in: ['prepared', 'awaiting_confirmation'] },
-    })
-    if (unsettled) {
-      return res.status(409).json({ error: 'Complete or reconcile outstanding GoGoPay payments before changing the merchant ID or signing key.' })
+    const [unsettled, unsettledPayout] = await Promise.all([
+      GatewayPaymentOrder.exists({ status: { $in: ['prepared', 'awaiting_confirmation'] } }),
+      GatewayPayoutOrder.exists({ status: { $in: ['queued','submitting','processing','review_required'] } }),
+    ])
+    if (unsettled || unsettledPayout) {
+      return res.status(409).json({ error:'Finish or investigate outstanding GoGoPay deposits and payouts before changing the signing key or merchant ID.' })
     }
   }
   const values = {
@@ -423,6 +430,9 @@ router.put('/gogopay/config', asyncRoute(async (req, res) => {
     lastSignatureTestAt: null, lastSignatureTestOk: false,
     lastSignatureTestMessage: '',
     updatedBy: req.user._id,
+  }
+  if (config.signingSecret || (currentGateway && currentGateway.merchantId !== config.merchantId)) {
+    values.payoutEnabled = false
   }
   if (config.signingSecret) values.signingKeyEncrypted = encryptGatewaySecret(config.signingSecret)
   const updated = await GatewayConfiguration.findOneAndUpdate(
@@ -575,6 +585,64 @@ router.post('/gogopay/reconcile-order', asyncRoute(async (req, res) => {
     status:updated.status, amountPaise:updated.amountPaise,
     creditedAt:updated.creditedAt, callbackVerifiedAt:updated.callbackVerifiedAt,
   }, gateway:adminGatewayView(await readGateway()) })
+}))
+
+// Independent payout activation. Enabling deposits does not imply permission
+// to send out merchant funds. No live payout is initiated by this endpoint.
+router.patch('/gogopay/payout-activation',asyncRoute(async(req,res)=>{
+  const parsed=z.object({
+    enabled:z.boolean(),
+    minAmount:z.coerce.number().int().min(100).max(100000).optional(),
+    maxAmount:z.coerce.number().int().min(100).max(100000).optional(),
+  }).strict().safeParse(req.body)
+  if(!parsed.success)return res.status(400).json({error:'Provide valid payout activation settings.'})
+  const record=await readGateway()
+  if(!record)return res.status(409).json({error:'Configure GoGoPay merchant credentials first.'})
+  const minAmount=parsed.data.minAmount ?? record.payoutMinAmount ?? 100
+  const maxAmount=parsed.data.maxAmount ?? record.payoutMaxAmount ?? 10000
+  if(maxAmount<minAmount)return res.status(400).json({error:'Maximum payout must not be below the minimum.'})
+  if(parsed.data.enabled){
+    const secret=record.signingKeyEncrypted
+      ? decryptGatewaySecret(record.signingKeyEncrypted)
+      : String(process.env.GOGOPAY_SIGNING_KEY || '')
+    if(!payoutAvailable({...record.toObject?.() || record,payoutEnabled:true},{signingSecret:secret})){
+      return res.status(409).json({error:'Encrypted merchant credentials, signing self-test and provider connection must be ready before enabling IMPS payouts.'})
+    }
+  }
+  await GatewayConfiguration.updateOne({_id:record._id},{$set:{
+    payoutEnabled:parsed.data.enabled,payoutMinAmount:minAmount,
+    payoutMaxAmount:maxAmount,updatedBy:req.user._id,
+  }})
+  await AuditLog.create({actorId:req.user._id,action:parsed.data.enabled?'gateway.payout.enabled':'gateway.payout.disabled',
+    targetType:'gatewayConfiguration',targetId:record._id,
+    details:{provider:'gogopay',minAmount,maxAmount}})
+  res.set('Cache-Control','no-store')
+  res.json({gateway:adminGatewayView(await readGateway()),
+    message:parsed.data.enabled?'Automatic GoGoPay IMPS withdrawals are enabled. Every transfer remains subject to signed verification.':
+      'New GoGoPay IMPS withdrawals are disabled. Existing submitted payouts remain subject to reconciliation.'})
+}))
+
+router.get('/gogopay/payout-orders',asyncRoute(async(_req,res)=>{
+  res.set('Cache-Control','no-store')
+  const orders=await GatewayPayoutOrder.find().sort({createdAt:-1}).limit(60)
+    .select('withdrawalId userId merchantOrderNumber amountPaise status accountLast4 providerStatus utr createdAt queriedAt')
+    .lean()
+  res.json({orders})
+}))
+
+router.post('/gogopay/payout-orders/:id/reconcile',asyncRoute(async(req,res)=>{
+  res.set('Cache-Control','no-store')
+  const order=await GatewayPayoutOrder.findById(req.params.id)
+  if(!order)return res.status(404).json({error:'Payout order not found.'})
+  if(order.status==='queued')return res.status(409).json({error:'Payout has not been sent yet; a query cannot authorize payout creation.'})
+  const result=await reconcileGoGoPayPayout(order)
+  const updated=await GatewayPayoutOrder.findById(order._id).lean()
+  await AuditLog.create({actorId:req.user._id,action:'gateway.payout.reconciled',
+    targetType:'gatewayPayoutOrder',targetId:order._id,details:{state:result.state}})
+  res.json({result,order:{
+    id:updated._id,status:updated.status,merchantOrderNumber:updated.merchantOrderNumber,
+    amountPaise:updated.amountPaise,utr:updated.utr,
+  }})
 }))
 
 router.patch('/gogopay/activation', asyncRoute(async (req, res) => {
