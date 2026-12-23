@@ -122,8 +122,38 @@ const withdrawalSchema = new Schema({
   reviewedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   reviewedAt: { type: Date, default: null },
   reviewNote: { type: String, trim: true, maxlength: 500, default: '' },
+  payoutReference: { type: String, trim: true, maxlength: 90, default: '' },
+  payoutUtr: { type: String, trim: true, maxlength: 100, default: '' },
 }, { timestamps: true })
 withdrawalSchema.index({ userId: 1, requestKey: 1 }, { unique: true })
+
+// Separate immutable bank-instruction snapshot and provider order lifecycle.
+// Never expose encryptedBeneficiary or actual account numbers via wallet APIs.
+// A payout request is created atomically with the wallet reservation.
+const gatewayPayoutOrderSchema = new Schema({
+  withdrawalId: { type: Schema.Types.ObjectId, ref: 'Withdrawal', required: true, unique: true },
+  userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  merchantId: { type: String, required: true },
+  merchantOrderNumber: { type: String, required: true, unique: true },
+  amountPaise: { type: Number, required: true, min: 100 },
+  method: { type: String, enum: ['IMPS'], default: 'IMPS' },
+  beneficiaryEncrypted: { type: String, required: true, select: false },
+  accountLast4: { type: String, required: true, maxlength: 4 },
+  status: { type: String, enum: ['queued','submitting','processing','paid','failed','review_required'], default: 'queued', index: true },
+  providerOrderNumber: { type: String, maxlength: 90, default: '' },
+  providerStatus: { type: String, maxlength: 40, default: '' },
+  utr: { type: String, maxlength: 100, default: '' },
+  callbackVerifiedAt: { type: Date, default: null },
+  submittedAt: { type: Date, default: null },
+  queriedAt: { type: Date, default: null },
+  settledAt: { type: Date, default: null },
+  failureCode: { type: String, maxlength: 50, default: '' },
+}, { timestamps: true })
+gatewayPayoutOrderSchema.index({ merchantId: 1, providerOrderNumber: 1 }, {
+  unique: true, partialFilterExpression: { providerOrderNumber: { $type: 'string', $gt: '' } },
+})
+gatewayPayoutOrderSchema.index({ status: 1, queriedAt: 1 })
+
 
 const transferSchema = new Schema({
   fromUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -212,6 +242,9 @@ const gatewayConfigurationSchema = new Schema({
   maxAmount: { type: Number, min: 1, max: 10000000, default: 100000 },
   signingKeyEncrypted: { type: String, select: false, default: '' },
   requestedEnabled: { type: Boolean, default: false },
+  payoutEnabled: { type: Boolean, default: false },
+  payoutMinAmount: { type: Number, min: 1, max: 100000, default: 100 },
+  payoutMaxAmount: { type: Number, min: 1, max: 100000, default: 10000 },
   // An observed provider routing outage can pause new collections while
   // preserving reconciliation for orders that were already initiated.
   lastPayinErrorCode: { type: String, maxlength: 40, default: '' },
@@ -297,6 +330,7 @@ export const Deposit = model('Deposit', depositSchema)
 export const GatewayPaymentOrder = model('GatewayPaymentOrder', gatewayPaymentOrderSchema)
 export const GatewayConfiguration = model('GatewayConfiguration', gatewayConfigurationSchema)
 export const Withdrawal = model('Withdrawal', withdrawalSchema)
+export const GatewayPayoutOrder = model('GatewayPayoutOrder', gatewayPayoutOrderSchema)
 export const Transfer = model('Transfer', transferSchema)
 export const PlanApplication = model('PlanApplication', applicationSchema)
 export const LedgerEntry = model('LedgerEntry', ledgerSchema)
