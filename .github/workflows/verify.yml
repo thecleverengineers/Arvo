@@ -58,7 +58,7 @@ jobs:
       - name: Verify exactly-once MongoDB payment settlement
         env:
           TEST_MONGO_URI: "mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true"
-        run: node --test server/test/gogopay-settlement.db.test.js
+        run: node --test server/test/gogopay-settlement.db.test.js server/test/gogopay-payout.db.test.js
       - name: Stop isolated MongoDB
         if: always()
         run: docker rm -f voltgrow-test-mongo || true
