@@ -124,7 +124,7 @@ export async function queryGoGoPayPayout(order, signingSecret, { fetchImpl = fet
   })
 }
 
-export async function createAutomaticPayout({ user, requestKey, amountPaise, beneficiary }) {
+export async function createAutomaticPayout({ user, requestKey, amountPaise, beneficiary, submitFn = submitGoGoPayPayout }) {
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(requestKey)) throw payoutError('Invalid withdrawal request key.', 400)
   if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) throw payoutError('Invalid withdrawal amount.', 400)
   const { record, signingSecret } = await getGatewayMerchant({ requireEnabled: false })
@@ -177,7 +177,7 @@ export async function createAutomaticPayout({ user, requestKey, amountPaise, ben
   if (result.replayed) return { withdrawal: result.withdrawal, replayed: true }
   // External call is OUTSIDE the DB transaction. An unknown outcome stays
   // reserved and is queried; it is never submitted again automatically.
-  await submitGoGoPayPayout(result.order._id)
+  await submitFn(result.order._id)
   return { withdrawal: await Withdrawal.findById(result.withdrawal._id), replayed:false }
 }
 
