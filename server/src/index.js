@@ -11,6 +11,7 @@ import payinOperationsRoutes from './routes/gogopay-ops.js'
 import { ContentItem, PlatformSettings, Wallet } from './models.js'
 import { PAYIN_IMPLEMENTATION_READY } from './gogopay.js'
 import { reconcilePendingGoGoPayOrders, reconcileRecentCreditedGoGoPayOrders } from './gogopay-settlement.js'
+import { reconcilePendingGoGoPayPayouts } from './gogopay-payout.js'
 import { originGuard } from './middleware.js'
 
 const app = express()
@@ -25,6 +26,8 @@ app.use(express.json({ limit: '700kb' }))
 // GoGoPay signs form fields. Apply a narrow parser only to its callback,
 // preserve each value as submitted, and reject oversized notification bodies.
 app.use('/api/payment-gateways/gogopay/webhook',
+  express.urlencoded({ extended: false, limit: '16kb', parameterLimit: 30 }))
+app.use('/api/payment-gateways/gogopay/payout-webhook',
   express.urlencoded({ extended: false, limit: '16kb', parameterLimit: 30 }))
 app.use(cookieParser())
 app.use(originGuard)
@@ -82,6 +85,7 @@ async function start() {
       if (PAYIN_IMPLEMENTATION_READY) {
         await reconcilePendingGoGoPayOrders()
         await reconcileRecentCreditedGoGoPayOrders()
+        await reconcilePendingGoGoPayPayouts()
       }
     } catch (error) {
       console.warn('[gogopay] reconciliation unavailable:', error.message)
