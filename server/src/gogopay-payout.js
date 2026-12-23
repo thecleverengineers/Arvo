@@ -146,7 +146,7 @@ export async function createAutomaticPayout({ user, requestKey, amountPaise, ben
     const recent = await GatewayPayoutOrder.find({ userId:user._id, createdAt: { $gte:since } }).session(session).lean()
     const recentTotal = recent.reduce((sum, order) => sum + order.amountPaise, 0)
     if (recentTotal + amountPaise > 2500000) throw payoutError('Daily automatic withdrawal limit is ₹25,000.')
-    if (recent.some(x => ['queued','submitting','processing','review_required'].includes(x.status))) {
+    if (await GatewayPayoutOrder.exists({ userId:user._id, status:{$in:['queued','submitting','processing','review_required']} }).session(session)) {
       throw payoutError('An earlier withdrawal is awaiting provider confirmation.')
     }
     const wallet = await walletFor(user._id, session)
@@ -213,7 +213,8 @@ export async function submitGoGoPayPayout(orderId, { fetchImpl = fetch } = {}) {
     }
     await GatewayPayoutOrder.updateOne({ _id:order._id,status:'submitting' }, {
       $set:{ status:'processing', providerStatus:data.data.result,
-        ...(typeof data.data.orderNumber==='string' ? {providerOrderNumber:data.data.orderNumber}:{}),
+        // The unsigned creation response cannot establish the provider order identity.
+        // Only a signed query may bind providerOrderNumber.
       },
     })
     // Success of order placement is NOT success of the bank transfer.
@@ -277,11 +278,14 @@ export async function applyVerifiedPayoutSettlement(orderId, report) {
     withdrawal.payoutReference=report.providerOrderNumber
     withdrawal.payoutUtr=report.utr || ''
     await withdrawal.save({session})
-    if (success) {
-      await LedgerEntry.updateOne({
-        referenceType:'withdrawal',referenceId:withdrawal._id,kind:'withdrawal_hold',status:'reserved',
-      },{$set:{status:'posted'}},{session})
-    } else {
+    // Close the original debit on either terminal outcome. A verified failure
+    // posts an equal compensating credit, preserving the ledger's net balance.
+    const hold = await LedgerEntry.updateOne({
+      referenceType:'withdrawal',referenceId:withdrawal._id,kind:'withdrawal_hold',status:'reserved',
+      amountPaise:current.amountPaise,userId:current.userId,
+    },{$set:{status:'posted'}},{session})
+    if (hold.modifiedCount !== 1) throw payoutError('Withdrawal ledger hold mismatch; settlement stopped.')
+    if (!success) {
       await ledger(session,{
         userId:current.userId,kind:'withdrawal_refund',direction:'credit',amountPaise:current.amountPaise,
         referenceType:'withdrawal',referenceId:withdrawal._id,description:'Verified failed IMPS payout refunded',
