@@ -255,3 +255,80 @@ This section supersedes earlier notes about generic checkout failures.
 payment has been successfully settled. Confirm the provider's official
 cashier domain and complete a real, authorized end-to-end test before claiming
 live wallet crediting is verified.
+
+
+## Automatic GoGoPay IMPS withdrawals
+
+The backend implements the merchant-provided **GoGoPay payout (代付)** API:
+
+- `POST https://v202509.gogopay.live/payout/unifiedorder`: submit a bank
+  transfer after reserving a verified member wallet balance.
+- `POST https://v202509.gogopay.live/payout/query`: independently verify
+  `payout_ing`, `payout_success`, and `payout_fail`.
+- `POST https://www.voltgrow.pro/api/payment-gateways/gogopay/payout-webhook`:
+  receive a signed form-urlencoded notification and reconcile with a fresh
+  server-side signed payout query. Respond with literal lowercase `success`
+  after a verified and reconciled notification.
+- `POST /api/withdrawals`: authenticated member, six-digit MPIN and an
+  `Idempotency-Key`. Fields:
+  `{ amount, payoutMethod: 'Bank transfer', bankAccountNumber, ifsc, customerName, customerEmail, mpin }`.
+  IMPS bank transfers are supported; **there is no UPI payout API** in the
+  supplied integration. Existing historical manual withdrawal rows remain
+  available for reporting.
+- `POST /api/withdrawals/:id/refresh`: member can request an independent
+  signed status check for their own pending IMPS payout.
+- `PATCH /api/admin/gogopay/payout-activation` with
+  `{ enabled: true/false, minAmount, maxAmount }`: explicit admin-controlled
+  payout switch, independent of the deposit switch. **Defaults OFF**.
+- `GET /api/admin/gogopay/payout-orders` and
+  `POST /api/admin/gogopay/payout-orders/:id/reconcile`: masked payout
+  status and signed reconciliation. Admin cannot override an automated
+  payout by manually marking it paid/rejected.
+
+**Do not activate automatic transfers without verifying that the merchant
+has an enabled IMPS payout channel, sufficient merchant payout balance,
+beneficiary validation requirements, bank restrictions, transaction limits,
+fees and regulatory permissions.** The software rollout does not execute
+or certify any real bank transfer. The admin switch is OFF by default.
+
+### Automatic settlement safeguards
+
+1. The account holder, IFSC, bank number, member mobile and email are
+   validated. Raw account numbers are stored only in an AES-GCM encrypted
+   beneficiary snapshot; user wallet/admin history only shows the last
+   four digits.
+2. The member enters a verified MPIN. The full withdrawal and reserved
+   wallet debit are created in a **single MongoDB transaction**, along with
+   a unique merchant payout order number and one hold ledger entry.
+3. The external `/payout/unifiedorder` request is sent **outside** the
+   transaction. A conditional `queued → submitting` database transition
+   guarantees the same local order is never submitted twice. Network timeouts
+   leave money reserved; they are NEVER automatically retried as new payouts.
+4. Both provider callbacks and background reconciliation query the
+   `/payout/query` endpoint using the server-stored signing key. Only a
+   valid signed result matching merchant ID, order number, amount and provider
+   order ID can settle the money.
+5. On `payout_success`, a single MongoDB transaction moves the reserved
+   funds out of the wallet, marks the withdrawal paid, and posts the hold
+   ledger entry. A UTR is saved for member/admin reference.
+6. On confirmed `payout_fail`, the same ACID transaction releases the
+   reserved funds, credits the available wallet and records a uniquely
+   indexed refund ledger entry. Replays cannot double-refund.
+7. Conflicting post-settlement statuses trigger `review_required`, suspend
+   new automatic payouts and **never silently credit/refund customer funds**.
+8. Automated reconciliation runs through the backend timer and existing
+   secret-authenticated `POST /api/internal/gogopay/run` scheduler. Unsure
+   submitted orders are queried, never sent again. Still-unsubmitted
+   `queued` orders resume only while payout automation remains enabled.
+9. Risk limits: max one unsettled payout per member; a fixed daily cap of
+   ₹25,000 per member; configurable per-payment IMPS min/max limits.
+10. Provider merchant key rotation is blocked while withdrawals are unsettled.
+    Signatures and bank account details must never appear in logs.
+
+### Production readiness
+
+The code and MongoDB transaction tests can be complete while provider IMPS
+disbursement is **not yet proven**. Confirm a controlled real payout against
+the provider merchant statement and receiving bank account before allowing
+customer withdrawals. Move the backend off an idling/free hosting tier and
+configure a reliable external scheduler, monitoring and operational support.
