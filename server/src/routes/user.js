@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
 import { z } from 'zod'
-import { ContentItem, Deposit, EmailVerification, InvestmentPlan, LedgerEntry, OtpChallenge, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, GatewayPaymentOrder, RewardClaim, SupportMessage, Transfer, User, Wallet, Withdrawal } from '../models.js'
+import { ContentItem, Deposit, EmailVerification, InvestmentPlan, LedgerEntry, OtpChallenge, PlanApplication, PlanPosition, PlanRelease, PlatformSettings, GatewayConfiguration, GatewayPaymentOrder, GatewayPayoutOrder, RewardClaim, SupportMessage, Transfer, User, Wallet, Withdrawal } from '../models.js'
 import { asyncRoute, requireAuth } from '../middleware.js'
 import { asRupees, audit, ledger, toPaise, walletFor, withTransaction } from '../transactions.js'
 import { hashMpin, safeUser, verifyMpin } from '../security.js'
@@ -9,6 +9,11 @@ import { isDemoAuth, sendOtp, verifyOtp } from '../fast2sms.js'
 import { queueReferralRewards, queueWelcomeReward, referralCommissionLevels } from '../rewards.js'
 import { gogopayConfiguration, isReservedGatewayMethod } from '../gogopay.js'
 import { createGoGoPayOrder, handleGoGoPayCallback, reconcileGoGoPayOrder } from '../gogopay-settlement.js'
+import {
+  payoutAvailable, createAutomaticPayout, handleGoGoPayPayoutCallback,
+  reconcileGoGoPayPayout,
+} from '../gogopay-payout.js'
+import { decryptGatewaySecret } from '../gogopay.js'
 
 const router = Router()
 const mobileSchema = z.string().regex(/^\d{10}$/)
@@ -278,40 +283,77 @@ router.post('/deposits', requireAuth, asyncRoute(async (req, res) => {
   res.status(201).json({ deposit })
 }))
 
-router.post('/withdrawals', requireAuth, asyncRoute(async (req, res) => {
-  const requestKey = getRequestKey(req, res)
-  if (!requestKey) return
-  if (!req.user.mpinHash) return res.status(409).json({ error: 'Create a withdrawal MPIN from your Profile before requesting a withdrawal.' })
-  const mpin = String(req.body?.mpin || '').trim()
-  if (!/^\d{6}$/.test(mpin)) return res.status(400).json({ error: 'Enter your six-digit withdrawal MPIN.' })
-  if (!await verifyMpin(req.user.mpinHash, mpin)) return res.status(401).json({ error: 'The withdrawal MPIN is incorrect.' })
-  const prior = await Withdrawal.findOne({ userId: req.user._id, requestKey })
-  if (prior) return res.json({ withdrawal: prior, replayed: true })
-  const amountPaise = toPaise(req.body?.amount)
-  if (!amountPaise) return res.status(400).json(amountError)
-  const payoutMethod = String(req.body?.payoutMethod || '').trim()
-  const payoutDetails = String(req.body?.payoutDetails || '').trim()
-  const payoutNote = String(req.body?.payoutNote || '').trim().slice(0, 300)
-  if (!['UPI', 'Bank transfer'].includes(payoutMethod)) return res.status(400).json({ error: 'Choose UPI or bank transfer.' })
-  if (payoutDetails.length < 5 || payoutDetails.length > 300) return res.status(400).json({ error: 'Enter valid UPI or bank account details.' })
-  if (payoutMethod === 'UPI' && !payoutDetails.includes('@')) return res.status(400).json({ error: 'Enter a valid UPI ID.' })
-  const withdrawal = await withTransaction(async (session) => {
-    const priorInTransaction = await Withdrawal.findOne({ userId: req.user._id, requestKey }).session(session)
-    if (priorInTransaction) return priorInTransaction
-    const wallet = await walletFor(req.user._id, session)
-    if (wallet.availablePaise < amountPaise) {
-      const error = new Error('Your available wallet balance is too low for this withdrawal.')
-      error.status = 400
-      throw error
-    }
-    wallet.availablePaise -= amountPaise
-    wallet.reservedPaise += amountPaise
-    await wallet.save({ session })
-    const [created] = await Withdrawal.create([{ userId: req.user._id, requestKey, amountPaise, payoutMethod, payoutDetails, payoutNote }], { session })
-    await ledger(session, { userId: req.user._id, kind: 'withdrawal_hold', direction: 'debit', amountPaise, status: 'reserved', referenceType: 'withdrawal', referenceId: created._id, description: 'Withdrawal request reserved' })
-    return created
+// GoGoPay's supplied automatic payout protocol is bank/IMPS only. Legacy UPI
+// requests remain historical; new withdrawals never invent a UPI payout API.
+const withdrawalLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, limit: 4,
+  standardHeaders:'draft-7',legacyHeaders:false,
+  message:{error:'Too many withdrawal attempts. Try again later.'},
+})
+router.get('/payment-gateways/gogopay/payout', requireAuth, asyncRoute(async (_req, res) => {
+  res.set('Cache-Control','no-store')
+  const record=await GatewayConfiguration.findOne({key:'gogopay'}).select('+signingKeyEncrypted').lean()
+  const configured=Boolean(record?.signingKeyEncrypted || process.env.GOGOPAY_SIGNING_KEY)
+  const enabled=payoutAvailable(record,{signingSecret:configured ? 'configured': ''})
+  res.json({payout:{enabled,method:'IMPS',minAmount:record?.payoutMinAmount || 100,
+    maxAmount:record?.payoutMaxAmount || 10000,
+    message:enabled?'Automatic IMPS withdrawals are available.':
+      'Automatic IMPS withdrawals are currently disabled by the administrator.'}})
+}))
+
+router.post('/withdrawals', requireAuth, withdrawalLimiter, asyncRoute(async (req, res) => {
+  res.set('Cache-Control','no-store')
+  const requestKey=getRequestKey(req,res)
+  if(!requestKey)return
+  if(!req.user.mpinHash)return res.status(409).json({error:'Create your withdrawal MPIN in Profile first.'})
+  const mpin=String(req.body?.mpin || '')
+  if(!/^\d{6}$/.test(mpin))return res.status(400).json({error:'Enter your six-digit withdrawal MPIN.'})
+  if(!await verifyMpin(req.user.mpinHash,mpin))return res.status(401).json({error:'Incorrect withdrawal MPIN.'})
+  const amountPaise=toPaise(req.body?.amount)
+  if(!amountPaise)return res.status(400).json(amountError)
+  if(req.body?.payoutMethod!=='Bank transfer') {
+    return res.status(400).json({error:'GoGoPay automatic withdrawals support bank transfer (IMPS) only, not UPI.'})
+  }
+  const beneficiary={
+    accountNumber:req.body?.bankAccountNumber,
+    ifsc:req.body?.ifsc,
+    customerName:req.body?.customerName || req.user.name,
+    customerEmail:req.body?.customerEmail || req.user.email,
+  }
+  const result=await createAutomaticPayout({
+    user:req.user,requestKey,amountPaise,beneficiary,
   })
-  res.status(201).json({ withdrawal })
+  return res.status(result.replayed?200:201).json({
+    withdrawal:result.withdrawal,
+    replayed:result.replayed,
+    message:result.replayed?'Existing withdrawal returned. No second payout was created.':
+      'Withdrawal reserved and submitted for signed GoGoPay IMPS confirmation.',
+  })
+}))
+
+const payoutRefreshLimiter=rateLimit({
+  windowMs:60_000,limit:4,standardHeaders:'draft-7',legacyHeaders:false,
+  message:{error:'Payout confirmation is being checked. Try again later.'},
+})
+router.post('/withdrawals/:id/refresh',requireAuth,payoutRefreshLimiter,asyncRoute(async(req,res)=>{
+  res.set('Cache-Control','no-store')
+  const order=await GatewayPayoutOrder.findOne({
+    withdrawalId:req.params.id,userId:req.user._id,
+  }).lean()
+  if(!order)return res.status(404).json({error:'Automatic IMPS withdrawal not found.'})
+  if(['submitting','processing'].includes(order.status)){
+    try{await reconcileGoGoPayPayout(order)}catch{ /* never mark failed on transport errors */ }
+  }
+  const withdrawal=await Withdrawal.findById(order.withdrawalId).lean()
+  res.json({withdrawal,payoutStatus:(await GatewayPayoutOrder.findById(order._id).lean())?.status})
+}))
+
+router.post('/payment-gateways/gogopay/payout-webhook',asyncRoute(async(req,res)=>{
+  res.set('Cache-Control','no-store')
+  try{await handleGoGoPayPayoutCallback(req.body)}catch(error){
+    return res.status([400,401,404,409].includes(error.status)?error.status:503).type('text/plain').send('error')
+  }
+  return res.status(200).type('text/plain').send('success')
 }))
 
 router.post('/transfers', requireAuth, asyncRoute(async (req, res) => {
