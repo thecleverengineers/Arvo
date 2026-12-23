@@ -42,6 +42,9 @@ if(!uri){
       })
       assert.equal(outbound,1)
       const w=await Withdrawal.findById(result.withdrawal._id)
+      // The injected submit function performs no HTTP request. Emulate the
+      // durable pre-send transition that production submitGoGoPayPayout applies.
+      await GatewayPayoutOrder.updateOne({withdrawalId:w._id},{$set:{status:'submitting',submittedAt:new Date()}})
       const order=await GatewayPayoutOrder.findOne({withdrawalId:w._id}).select('+beneficiaryEncrypted')
       assert.ok(order.beneficiaryEncrypted.startsWith('v1:'))
       assert.ok(!JSON.stringify(w.toObject()).includes(beneficiary.accountNumber),
