@@ -190,6 +190,7 @@ const ledgerSchema = new Schema({
 // Prevent double refunds if a failed payout callback is replayed.
 ledgerSchema.index({ referenceType: 1, referenceId: 1, kind: 1 }, {
   unique: true,
+  name: 'unique_withdrawal_refund_per_request',
   partialFilterExpression: { referenceType: 'withdrawal', kind: 'withdrawal_refund' },
 })
 
