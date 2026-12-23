@@ -1634,6 +1634,11 @@ function GoGoPayAdminPanel({ initial, notify }) {
   const [queryBusy, setQueryBusy] = useState(false)
   const [queryError, setQueryError] = useState('')
   const [recentOrders, setRecentOrders] = useState([])
+  const [payoutOrders, setPayoutOrders] = useState([])
+  const [payoutLimits, setPayoutLimits] = useState({
+    minAmount:String(initial?.payoutMinAmount ?? 100),
+    maxAmount:String(initial?.payoutMaxAmount ?? 10000),
+  })
   const [busy, setBusy] = useState(false)
   const [resultMessage, setResultMessage] = useState('')
   const [resultError, setResultError] = useState('')
@@ -1648,6 +1653,10 @@ function GoGoPayAdminPanel({ initial, notify }) {
       minAmount: String(initial.minAmount ?? 100),
       maxAmount: String(initial.maxAmount ?? 100000),
     })
+    setPayoutLimits({
+      minAmount:String(initial.payoutMinAmount ?? 100),
+      maxAmount:String(initial.payoutMaxAmount ?? 10000),
+    })
   }, [initial])
 
   async function loadRealOrders() {
@@ -1656,7 +1665,13 @@ function GoGoPayAdminPanel({ initial, notify }) {
       setRecentOrders(response.orders || [])
     } catch { /* Read-only diagnostics may be temporarily unavailable. */ }
   }
-  useEffect(() => { void loadRealOrders() }, [])
+  async function refreshPayoutOrders() {
+    try {
+      const response = await api('/admin/gogopay/payout-orders')
+      setPayoutOrders(response.orders || [])
+    } catch { /* Administrative report may be unavailable temporarily. */ }
+  }
+  useEffect(() => { void loadRealOrders(); void refreshPayoutOrders() }, [])
 
   async function send(path, method, body, successMessage) {
     setBusy(true); setResultError(''); setResultMessage('')
@@ -1677,6 +1692,19 @@ function GoGoPayAdminPanel({ initial, notify }) {
       ...(signingSecret ? { signingSecret } : {}),
     }, 'GoGoPay configuration saved.')
     if (saved) setSigningSecret('')
+  }
+
+  async function updatePayoutActivation(enabled) {
+    if (enabled && !window.confirm('Enable REAL automatic IMPS bank transfers for customers? Each request can send merchant funds.')) return
+    const result=await send('/admin/gogopay/payout-activation','PATCH',{
+      enabled,minAmount:Number(payoutLimits.minAmount),maxAmount:Number(payoutLimits.maxAmount),
+    },enabled?'Automatic IMPS payouts enabled':'Automatic IMPS payouts disabled')
+    if(result) await refreshPayoutOrders()
+  }
+  async function refreshOnePayout(id) {
+    const result=await send('/admin/gogopay/payout-orders/'+id+'/reconcile','POST',{},
+      'Signed IMPS payout status rechecked')
+    if(result)await refreshPayoutOrders()
   }
 
   async function reconcileRealOrder(merchantOrderNumber) {
@@ -1787,6 +1815,44 @@ function GoGoPayAdminPanel({ initial, notify }) {
         </div>
       </section>
     </div>
+    <section className="admin-form-card gogopay-payout-admin">
+      <span className="eyebrow">AUTOMATIC WITHDRAWALS · IMPS</span>
+      <h3>GoGoPay bank payouts</h3>
+      <p>Separate from deposits. GoGoPay <code>/payout/unifiedorder</code> sends real bank transfers. Customer money is reserved first; only an independently signed <code>/payout/query</code> response can finalize the wallet debit or refund a failed transfer.</p>
+      <div className="gogopay-amounts">
+        <label>Minimum withdrawal (INR)
+          <input className="form-input" type="number" min="100" max="100000" step="1" value={payoutLimits.minAmount}
+            onChange={e=>setPayoutLimits({...payoutLimits,minAmount:e.target.value})}/>
+        </label>
+        <label>Maximum withdrawal (INR)
+          <input className="form-input" type="number" min="100" max="100000" step="1" value={payoutLimits.maxAmount}
+            onChange={e=>setPayoutLimits({...payoutLimits,maxAmount:e.target.value})}/>
+        </label>
+      </div>
+      <p>Daily automatic limit: ₹25,000 per member. One unsettled payout per member. MPIN is required for every request. UPI is not supported by this IMPS integration.</p>
+      <div className="gogopay-activation-actions">
+        <button className="primary-button" type="button" disabled={busy || gateway?.payoutEnabled}
+          onClick={()=>updatePayoutActivation(true)}>Enable automatic IMPS withdrawals</button>
+        <button className="outline-button" type="button" disabled={busy || !gateway?.payoutEnabled}
+          onClick={()=>updatePayoutActivation(false)}>Disable new IMPS withdrawals</button>
+      </div>
+      <div className="gogopay-provider-links">
+        <span>GoGoPay payout notification endpoint</span>
+        <code>{gateway?.payoutCallbackUrl || 'https://www.voltgrow.pro/api/payment-gateways/gogopay/payout-webhook'}</code>
+      </div>
+      <strong>Recent withdrawal payouts</strong>
+      {payoutOrders.length ? <div className="gogopay-live-orders">
+        {payoutOrders.map(order=><div className="gogopay-live-order" key={order.merchantOrderNumber}>
+          <div><strong>{order.merchantOrderNumber}</strong>
+            <small>₹{(order.amountPaise/100).toFixed(2)} · Bank ••••{order.accountLast4} · {order.status}</small>
+            {order.utr && <small>UTR: {order.utr}</small>}
+          </div>
+          <button type="button" className="outline-button compact-button" disabled={busy || order.status==='queued'}
+            onClick={()=>refreshOnePayout(order._id)}>Verify signed status</button>
+        </div>)}
+      </div> : <p>No IMPS payout orders yet.</p>}
+      <p className="gogopay-activation-warning">This toggle does not confirm that GoGoPay supports your merchant's payout channel or available settlement balance. Do not activate until bank disbursement permissions, limits, beneficiary requirements and compliant use of customer funds have been verified with the provider.</p>
+    </section>
   </div>
 }
 
