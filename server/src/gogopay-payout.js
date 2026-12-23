@@ -321,9 +321,18 @@ export async function handleGoGoPayPayoutCallback(fields) {
 }
 
 export async function reconcilePendingGoGoPayPayouts({limit=10}={}) {
-  const {record}=await getGatewayMerchant({requireEnabled:false})
+  const {record,signingSecret}=await getGatewayMerchant({requireEnabled:false})
   const earlier=new Date(Date.now()-60_000)
   const stale=new Date(Date.now()-15*60_000)
+  // Queued orders have never been claimed or sent. Resume only those when
+  // payout automation is still explicitly active. Submitted orders are
+  // NEVER resent after crashes/timeouts; those only receive signed queries.
+  if (payoutAvailable(record,{signingSecret})) {
+    const notSent=await GatewayPayoutOrder.find({
+      merchantId:record.merchantId,status:'queued',createdAt:{$lte:earlier},
+    }).sort({createdAt:1}).limit(3).select('_id').lean()
+    for(const unsent of notSent) await submitGoGoPayPayout(unsent._id)
+  }
   const due=await GatewayPayoutOrder.find({
     merchantId:record.merchantId,status:{$in:['submitting','processing']},
     submittedAt:{$lte:earlier},
