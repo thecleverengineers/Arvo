@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { Router } from 'express'
 import { reconcilePendingGoGoPayOrders, reconcileRecentCreditedGoGoPayOrders } from '../gogopay-settlement.js'
 import { PAYIN_IMPLEMENTATION_READY } from '../gogopay.js'
+import { reconcilePendingGoGoPayPayouts } from '../gogopay-payout.js'
 import { asyncRoute } from '../middleware.js'
 
 const router = Router()
@@ -33,7 +34,8 @@ router.post('/run', asyncRoute(async (req, res) => {
   try {
     const pending = await reconcilePendingGoGoPayOrders({ limit: 15 })
     const settledReviewed = await reconcileRecentCreditedGoGoPayOrders({ limit: 4 })
-    return res.json({ ok: true, pendingChecked: pending, settledReviewed })
+    const pendingPayoutsReviewed = await reconcilePendingGoGoPayPayouts({ limit: 10 })
+    return res.json({ ok: true, pendingChecked: pending, settledReviewed, pendingPayoutsReviewed })
   } finally {
     running = false
   }
