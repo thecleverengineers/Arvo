@@ -85,6 +85,7 @@ if(!uri){
         user:u,requestKey:'imps-ci-request-002',amountPaise:15000,beneficiary,
         submitFn:async()=>{},
       })
+      await GatewayPayoutOrder.updateOne({withdrawalId:second.withdrawal._id},{$set:{status:'submitting',submittedAt:new Date()}})
       const secondOrder=await GatewayPayoutOrder.findOne({withdrawalId:second.withdrawal._id})
       const failedReport={
         ...paid,merchantOrderNumber:secondOrder.merchantOrderNumber,
