@@ -605,7 +605,7 @@ router.patch('/gogopay/payout-activation',asyncRoute(async(req,res)=>{
     const secret=record.signingKeyEncrypted
       ? decryptGatewaySecret(record.signingKeyEncrypted)
       : String(process.env.GOGOPAY_SIGNING_KEY || '')
-    if(!payoutAvailable({...record.toObject?.() || record,payoutEnabled:true},{signingSecret:secret})){
+    if(!payoutAvailable({ ...(typeof record.toObject === 'function' ? record.toObject() : record), payoutEnabled:true },{signingSecret:secret})){
       return res.status(409).json({error:'Encrypted merchant credentials, signing self-test and provider connection must be ready before enabling IMPS payouts.'})
     }
   }
