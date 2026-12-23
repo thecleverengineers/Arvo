@@ -237,6 +237,7 @@ export async function applyVerifiedPayoutSettlement(orderId, report) {
         current.amountPaise !== report.amountPaise ||
         (current.providerOrderNumber && current.providerOrderNumber !== report.providerOrderNumber) ||
         !report.providerOrderNumber) throw payoutError('Signed payout inquiry does not match the stored order.')
+    if (current.status === 'queued') throw payoutError('Payout was never submitted to GoGoPay; settlement cannot proceed.')
     if (current.status === 'review_required') return { state:'review_required',changed:false }
     if (['paid','failed'].includes(current.status)) {
       if ((current.status === 'paid' && report.status !== 'payout_fail') ||
