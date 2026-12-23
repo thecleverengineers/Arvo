@@ -187,6 +187,12 @@ const ledgerSchema = new Schema({
   description: { type: String, trim: true, maxlength: 200, default: '' },
 }, { timestamps: true })
 
+// Prevent double refunds if a failed payout callback is replayed.
+ledgerSchema.index({ referenceType: 1, referenceId: 1, kind: 1 }, {
+  unique: true,
+  partialFilterExpression: { referenceType: 'withdrawal', kind: 'withdrawal_refund' },
+})
+
 // The ledger also independently enforces exactly one posted credit per deposit.
 ledgerSchema.index({ referenceType: 1, referenceId: 1, kind: 1 }, {
   unique: true,
