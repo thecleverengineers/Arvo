@@ -85,10 +85,15 @@ async function start() {
       if (PAYIN_IMPLEMENTATION_READY) {
         await reconcilePendingGoGoPayOrders()
         await reconcileRecentCreditedGoGoPayOrders()
-        await reconcilePendingGoGoPayPayouts()
       }
     } catch (error) {
-      console.warn('[gogopay] reconciliation unavailable:', error.message)
+      console.warn('[gogopay] pay-in reconciliation unavailable:', error.message)
+    }
+    try {
+      // Payout verification must continue even during pay-in outages.
+      await reconcilePendingGoGoPayPayouts()
+    } catch (error) {
+      console.warn('[gogopay] payout reconciliation unavailable:', error.message)
     } finally { reconcileBusy = false }
   }, 60_000)
   reconcileTimer.unref()
